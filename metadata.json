@@ -1,0 +1,6 @@
+{
+  "name": "Bomberman 1985",
+  "description": "Tựa game cổ điển Bomberman 1985 đồ họa 8-bit retro trên HTML5 Canvas với phím D-pad cảm ứng, âm thanh 8-bit và hỗ trợ cài đặt độc lập trên điện thoại.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

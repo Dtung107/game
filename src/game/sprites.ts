@@ -1,0 +1,480 @@
+import {
+  Bomb,
+  BrickBreakAnim,
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  Enemy,
+  ExitDoor,
+  Flame,
+  FloatingText,
+  GRID_COLS,
+  GRID_ROWS,
+  Particle,
+  Player,
+  RevealedItem,
+  TILE_SIZE,
+  TileType,
+} from './types';
+
+function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+export function drawGrassBackground(ctx: CanvasRenderingContext2D): void {
+  px(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, '#146625');
+  // Subtle 8-bit checkerboard turf variation + grass blades
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const tx = c * TILE_SIZE;
+      const ty = r * TILE_SIZE;
+      if ((r + c) % 2 === 0) {
+        px(ctx, tx, ty, TILE_SIZE, TILE_SIZE, '#17722A');
+      }
+      // Pixel grass speckles
+      if ((r * 7 + c * 13) % 3 === 0) {
+        px(ctx, tx + 6, ty + 8, 2, 4, '#22963A');
+        px(ctx, tx + 8, ty + 10, 2, 2, '#22963A');
+      }
+      if ((r * 11 + c * 5) % 4 === 0) {
+        px(ctx, tx + 22, ty + 20, 2, 4, '#0F4D1B');
+        px(ctx, tx + 24, ty + 22, 2, 2, '#22963A');
+      }
+    }
+  }
+}
+
+export function drawSolidWall(ctx: CanvasRenderingContext2D, col: number, row: number): void {
+  const x = col * TILE_SIZE;
+  const y = row * TILE_SIZE;
+  // Drop shadow on grass below
+  if (row < GRID_ROWS - 1) {
+    px(ctx, x, y + TILE_SIZE, TILE_SIZE, 4, 'rgba(0, 0, 0, 0.28)');
+  }
+  // Base concrete
+  px(ctx, x, y, TILE_SIZE, TILE_SIZE, '#7D8790');
+  // Top & left bright bevel
+  px(ctx, x, y, TILE_SIZE, 3, '#CFD6DC');
+  px(ctx, x, y, 3, TILE_SIZE, '#B4BDC6');
+  // Bottom & right deep shadow bevel
+  px(ctx, x, y + TILE_SIZE - 3, TILE_SIZE, 3, '#3F474F');
+  px(ctx, x + TILE_SIZE - 3, y, 3, TILE_SIZE, '#4B545D');
+  // Inner recessed concrete plate
+  px(ctx, x + 5, y + 5, TILE_SIZE - 10, TILE_SIZE - 10, '#8E98A1');
+  px(ctx, x + 5, y + 5, TILE_SIZE - 10, 2, '#A7B0B8');
+  px(ctx, x + 5, y + TILE_SIZE - 7, TILE_SIZE - 10, 2, '#5F6870');
+  // Corner rivets
+  px(ctx, x + 7, y + 7, 2, 2, '#4B545D');
+  px(ctx, x + TILE_SIZE - 9, y + 7, 2, 2, '#4B545D');
+  px(ctx, x + 7, y + TILE_SIZE - 9, 2, 2, '#4B545D');
+  px(ctx, x + TILE_SIZE - 9, y + TILE_SIZE - 9, 2, 2, '#4B545D');
+}
+
+export function drawBrickBlock(ctx: CanvasRenderingContext2D, col: number, row: number): void {
+  const x = col * TILE_SIZE;
+  const y = row * TILE_SIZE;
+  if (row < GRID_ROWS - 1) {
+    px(ctx, x, y + TILE_SIZE, TILE_SIZE, 3, 'rgba(0, 0, 0, 0.25)');
+  }
+  // Mortar background
+  px(ctx, x, y, TILE_SIZE, TILE_SIZE, '#5E230B');
+  // Row 1 bricks (2 bricks)
+  px(ctx, x + 1, y + 1, 14, 8, '#D2642A');
+  px(ctx, x + 1, y + 1, 14, 2, '#EB8A4B');
+  px(ctx, x + 17, y + 1, 14, 8, '#C85A22');
+  px(ctx, x + 17, y + 1, 14, 2, '#EB8A4B');
+
+  // Row 2 bricks (offset)
+  px(ctx, x + 1, y + 11, 7, 9, '#BA501D');
+  px(ctx, x + 1, y + 11, 7, 2, '#DF7A3D');
+  px(ctx, x + 10, y + 11, 13, 9, '#D2642A');
+  px(ctx, x + 10, y + 11, 13, 2, '#EB8A4B');
+  px(ctx, x + 25, y + 11, 6, 9, '#BA501D');
+  px(ctx, x + 25, y + 11, 6, 2, '#DF7A3D');
+
+  // Row 3 bricks
+  px(ctx, x + 1, y + 22, 14, 9, '#C85A22');
+  px(ctx, x + 1, y + 22, 14, 2, '#DF7A3D');
+  px(ctx, x + 17, y + 22, 14, 9, '#BA501D');
+  px(ctx, x + 17, y + 22, 14, 2, '#DF7A3D');
+}
+
+export function drawBrickBreak(ctx: CanvasRenderingContext2D, anim: BrickBreakAnim): void {
+  const x = anim.col * TILE_SIZE;
+  const y = anim.row * TILE_SIZE;
+  const progress = 1 - anim.timer / 0.32;
+  const spread = Math.round(progress * 8);
+  const alpha = Math.max(0, 1 - progress);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // 4 crumbling brick chunks
+  px(ctx, x + 4 - spread, y + 4 - spread, 9, 7, '#D2642A');
+  px(ctx, x + 18 + spread, y + 4 - spread, 9, 7, '#EB8A4B');
+  px(ctx, x + 4 - spread, y + 18 + spread, 9, 7, '#BA501D');
+  px(ctx, x + 18 + spread, y + 18 + spread, 9, 7, '#D2642A');
+  ctx.restore();
+}
+
+export function drawExitDoor(
+  ctx: CanvasRenderingContext2D,
+  door: ExitDoor,
+  time: number
+): void {
+  if (!door.revealed) return;
+  const x = door.col * TILE_SIZE;
+  const y = door.row * TILE_SIZE;
+
+  // Outer steel threshold
+  px(ctx, x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 4, '#1E293B');
+  px(ctx, x + 4, y + 4, TILE_SIZE - 8, TILE_SIZE - 8, '#64748B');
+  px(ctx, x + 4, y + 4, TILE_SIZE - 8, 2, '#CBD5E1');
+
+  if (door.unlocked) {
+    // Open glowing portal
+    const pulse = Math.sin(time * 8) > 0;
+    px(ctx, x + 7, y + 7, TILE_SIZE - 14, TILE_SIZE - 14, pulse ? '#10B981' : '#34D399');
+    px(ctx, x + 10, y + 10, TILE_SIZE - 20, TILE_SIZE - 20, '#FEF08A');
+    // Stair steps inside portal
+    px(ctx, x + 9, y + 18, 14, 2, '#065F46');
+    px(ctx, x + 9, y + 22, 14, 2, '#065F46');
+  } else {
+    // Sealed hatch bars
+    px(ctx, x + 7, y + 7, TILE_SIZE - 14, TILE_SIZE - 14, '#334155');
+    px(ctx, x + 9, y + 10, 14, 2, '#94A3B8');
+    px(ctx, x + 9, y + 15, 14, 2, '#94A3B8');
+    px(ctx, x + 9, y + 20, 14, 2, '#94A3B8');
+    // Lock dot
+    px(ctx, x + 14, y + 13, 4, 5, '#EF4444');
+  }
+}
+
+export function drawPowerUp(
+  ctx: CanvasRenderingContext2D,
+  item: RevealedItem,
+  time: number
+): void {
+  const x = item.col * TILE_SIZE;
+  const y = item.row * TILE_SIZE;
+  const flash = Math.sin(time * 10) > 0;
+
+  // Classic 8-bit powerup plate
+  px(ctx, x + 3, y + 3, TILE_SIZE - 6, TILE_SIZE - 6, '#0F172A');
+  px(ctx, x + 4, y + 4, TILE_SIZE - 8, TILE_SIZE - 8, flash ? '#FACC15' : '#EAB308');
+  px(ctx, x + 6, y + 6, TILE_SIZE - 12, TILE_SIZE - 12, '#1E293B');
+
+  if (item.type === 'BOMB_UP') {
+    // Mini bomb icon + plus
+    px(ctx, x + 11, y + 13, 10, 10, '#020617');
+    px(ctx, x + 13, y + 11, 6, 2, '#94A3B8');
+    px(ctx, x + 15, y + 9, 2, 2, '#F97316');
+    px(ctx, x + 13, y + 15, 3, 3, '#CBD5E1');
+    // Small "+" badge top-right
+    px(ctx, x + 20, y + 8, 2, 6, '#4ADE80');
+    px(ctx, x + 18, y + 10, 6, 2, '#4ADE80');
+  } else {
+    // Fire Up flame icon
+    px(ctx, x + 13, y + 8, 6, 14, '#F97316');
+    px(ctx, x + 10, y + 12, 12, 10, '#EF4444');
+    px(ctx, x + 13, y + 14, 6, 8, '#FACC15');
+    px(ctx, x + 15, y + 17, 2, 5, '#FEF9C3');
+  }
+}
+
+export function drawBomb(ctx: CanvasRenderingContext2D, bomb: Bomb, time: number): void {
+  const cx = bomb.col * TILE_SIZE + TILE_SIZE / 2;
+  const cy = bomb.row * TILE_SIZE + TILE_SIZE / 2;
+  const urgent = bomb.timer < 0.75;
+  const speed = urgent ? 18 : 8;
+  const throb = Math.sin(time * speed + bomb.pulsePhase) > 0 ? 1 : 0;
+  const r = 10 + throb;
+
+  // Ground shadow
+  px(ctx, cx - 9, cy + 8, 18, 4, 'rgba(0,0,0,0.35)');
+
+  // Pixel bomb body
+  const bodyColor = urgent && throb ? '#331616' : '#111827';
+  px(ctx, cx - r + 2, cy - r + 2, (r - 2) * 2, (r - 2) * 2, bodyColor);
+  px(ctx, cx - r, cy - r + 4, r * 2, (r - 4) * 2, bodyColor);
+  px(ctx, cx - r + 4, cy - r, (r - 4) * 2, r * 2, bodyColor);
+
+  // Specular highlight
+  px(ctx, cx - 6, cy - 5, 4, 3, '#64748B');
+  px(ctx, cx - 7, cy - 3, 2, 4, '#CBD5E1');
+
+  // Fuse cap & fuse
+  px(ctx, cx - 3, cy - r - 2, 6, 3, '#64748B');
+  px(ctx, cx, cy - r - 5, 3, 3, '#D97706');
+
+  // Animated fuse spark
+  const sparkOn = Math.floor(time * 24) % 2 === 0;
+  px(ctx, cx + 2, cy - r - 7, 4, 4, sparkOn ? '#FEF08A' : '#EF4444');
+  if (sparkOn) {
+    px(ctx, cx + 4, cy - r - 9, 2, 2, '#F97316');
+  }
+}
+
+export function drawFlame(ctx: CanvasRenderingContext2D, flame: Flame): void {
+  const ratio = flame.timer / 0.55;
+  const shrink = ratio < 0.25 ? 3 : 0;
+
+  for (const t of flame.tiles) {
+    const x = t.col * TILE_SIZE;
+    const y = t.row * TILE_SIZE;
+
+    if (t.kind === 'center') {
+      px(ctx, x + 2 + shrink, y + 2 + shrink, TILE_SIZE - 4 - shrink * 2, TILE_SIZE - 4 - shrink * 2, '#EA580C');
+      px(ctx, x + 5 + shrink, y + 5 + shrink, TILE_SIZE - 10 - shrink * 2, TILE_SIZE - 10 - shrink * 2, '#FACC15');
+      px(ctx, x + 9 + shrink, y + 9 + shrink, TILE_SIZE - 18 - shrink * 2, TILE_SIZE - 18 - shrink * 2, '#FEF9C3');
+    } else if (t.kind === 'h') {
+      px(ctx, x, y + 4 + shrink, TILE_SIZE, TILE_SIZE - 8 - shrink * 2, '#EA580C');
+      px(ctx, x, y + 8 + shrink, TILE_SIZE, TILE_SIZE - 16 - shrink * 2, '#FACC15');
+      px(ctx, x, y + 12 + shrink, TILE_SIZE, TILE_SIZE - 24 - shrink * 2, '#FEF9C3');
+    } else if (t.kind === 'v') {
+      px(ctx, x + 4 + shrink, y, TILE_SIZE - 8 - shrink * 2, TILE_SIZE, '#EA580C');
+      px(ctx, x + 8 + shrink, y, TILE_SIZE - 16 - shrink * 2, TILE_SIZE, '#FACC15');
+      px(ctx, x + 12 + shrink, y, TILE_SIZE - 24 - shrink * 2, TILE_SIZE, '#FEF9C3');
+    } else if (t.kind === 'left_end') {
+      px(ctx, x + 4, y + 4 + shrink, TILE_SIZE - 4, TILE_SIZE - 8 - shrink * 2, '#EA580C');
+      px(ctx, x + 8, y + 8 + shrink, TILE_SIZE - 8, TILE_SIZE - 16 - shrink * 2, '#FACC15');
+      px(ctx, x + 12, y + 12 + shrink, TILE_SIZE - 12, TILE_SIZE - 24 - shrink * 2, '#FEF9C3');
+    } else if (t.kind === 'right_end') {
+      px(ctx, x, y + 4 + shrink, TILE_SIZE - 4, TILE_SIZE - 8 - shrink * 2, '#EA580C');
+      px(ctx, x, y + 8 + shrink, TILE_SIZE - 8, TILE_SIZE - 16 - shrink * 2, '#FACC15');
+      px(ctx, x, y + 12 + shrink, TILE_SIZE - 12, TILE_SIZE - 24 - shrink * 2, '#FEF9C3');
+    } else if (t.kind === 'up_end') {
+      px(ctx, x + 4 + shrink, y + 4, TILE_SIZE - 8 - shrink * 2, TILE_SIZE - 4, '#EA580C');
+      px(ctx, x + 8 + shrink, y + 8, TILE_SIZE - 16 - shrink * 2, TILE_SIZE - 8, '#FACC15');
+      px(ctx, x + 12 + shrink, y + 12, TILE_SIZE - 24 - shrink * 2, TILE_SIZE - 12, '#FEF9C3');
+    } else if (t.kind === 'down_end') {
+      px(ctx, x + 4 + shrink, y, TILE_SIZE - 8 - shrink * 2, TILE_SIZE - 4, '#EA580C');
+      px(ctx, x + 8 + shrink, y, TILE_SIZE - 16 - shrink * 2, TILE_SIZE - 8, '#FACC15');
+      px(ctx, x + 12 + shrink, y, TILE_SIZE - 24 - shrink * 2, TILE_SIZE - 12, '#FEF9C3');
+    }
+  }
+}
+
+export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: number): void {
+  if (!player.alive) {
+    // Classic 8-bit shrink/poof death frame
+    const p = 1 - Math.max(0, player.deathTimer) / 1.0;
+    const cx = Math.round(player.x);
+    const cy = Math.round(player.y);
+    const s = Math.max(2, Math.round(12 * (1 - p)));
+    if (Math.floor(time * 24) % 2 === 0) {
+      px(ctx, cx - s, cy - s, s * 2, s * 2, '#F8FAFC');
+      px(ctx, cx - s / 2, cy - s - 4, s, 4, '#F43F5E');
+    } else {
+      px(ctx, cx - s, cy - s, s * 2, s * 2, '#FACC15');
+    }
+    return;
+  }
+
+  // Invulnerability blink
+  if (player.invulnTimer > 0 && Math.floor(time * 18) % 2 === 0) {
+    return;
+  }
+
+  const cx = Math.round(player.x);
+  const cy = Math.round(player.y);
+  const walkPhase = player.moving ? Math.floor(player.walkTimer * 12) % 4 : 0;
+  const bob = player.moving && walkPhase % 2 === 1 ? -1 : 0;
+  const leftFootY = walkPhase === 1 ? 8 : 10;
+  const rightFootY = walkPhase === 3 ? 8 : 10;
+
+  // Shadow
+  px(ctx, cx - 8, cy + 10, 16, 4, 'rgba(0,0,0,0.35)');
+
+  // Boots (pink/magenta classic accent or cobalt blue)
+  px(ctx, cx - 7, cy + leftFootY, 5, 4, '#EC4899');
+  px(ctx, cx + 2, cy + rightFootY, 5, 4, '#EC4899');
+
+  // White suit torso + blue belt
+  px(ctx, cx - 7, cy + 1 + bob, 14, 9, '#1D4ED8'); // blue tunic
+  px(ctx, cx - 5, cy + 2 + bob, 10, 6, '#F8FAFC'); // white chest
+  px(ctx, cx - 7, cy + 6 + bob, 14, 2, '#0F172A'); // belt
+  px(ctx, cx - 2, cy + 6 + bob, 4, 2, '#FACC15'); // buckle
+
+  // Arms / white gloves
+  const armSwing = walkPhase === 1 ? -2 : walkPhase === 3 ? 2 : 0;
+  px(ctx, cx - 10, cy + 1 + bob + armSwing, 4, 6, '#F8FAFC');
+  px(ctx, cx - 10, cy + 5 + bob + armSwing, 4, 3, '#EC4899');
+  px(ctx, cx + 6, cy + 1 + bob - armSwing, 4, 6, '#F8FAFC');
+  px(ctx, cx + 6, cy + 5 + bob - armSwing, 4, 3, '#EC4899');
+
+  // Helmet (big classic white rounded 8-bit helmet)
+  px(ctx, cx - 9, cy - 12 + bob, 18, 13, '#0F172A'); // dark outline
+  px(ctx, cx - 8, cy - 11 + bob, 16, 11, '#F8FAFC'); // white shell
+  px(ctx, cx - 6, cy - 13 + bob, 12, 2, '#F8FAFC'); // top dome
+  px(ctx, cx - 6, cy - 13 + bob, 12, 1, '#CBD5E1');
+  // Top pink pom-pom
+  px(ctx, cx - 2, cy - 16 + bob, 4, 3, '#EC4899');
+  px(ctx, cx - 1, cy - 16 + bob, 2, 1, '#FBCFE8');
+
+  // Face visor depending on direction
+  if (player.dir === 'up') {
+    // Back of white helmet
+    px(ctx, cx - 6, cy - 9 + bob, 12, 7, '#E2E8F0');
+    px(ctx, cx - 4, cy - 7 + bob, 8, 2, '#94A3B8');
+  } else {
+    const faceShift = player.dir === 'left' ? -2 : player.dir === 'right' ? 2 : 0;
+    px(ctx, cx - 6 + faceShift, cy - 8 + bob, 12, 7, '#FED7AA'); // skin visor
+    // Eyes
+    if (player.dir === 'left') {
+      px(ctx, cx - 5, cy - 7 + bob, 2, 4, '#0F172A');
+      px(ctx, cx - 1, cy - 7 + bob, 2, 4, '#0F172A');
+    } else if (player.dir === 'right') {
+      px(ctx, cx - 1, cy - 7 + bob, 2, 4, '#0F172A');
+      px(ctx, cx + 3, cy - 7 + bob, 2, 4, '#0F172A');
+    } else {
+      px(ctx, cx - 4, cy - 7 + bob, 2, 4, '#0F172A');
+      px(ctx, cx + 2, cy - 7 + bob, 2, 4, '#0F172A');
+    }
+  }
+}
+
+export function drawEnemy(ctx: CanvasRenderingContext2D, enemy: Enemy, time: number): void {
+  const cx = Math.round(enemy.x);
+  const cy = Math.round(enemy.y);
+
+  if (!enemy.alive) {
+    const p = 1 - Math.max(0, enemy.deathTimer) / 0.45;
+    const s = Math.max(2, Math.round(12 * (1 - p)));
+    px(ctx, cx - s, cy - s, s * 2, s * 2, enemy.type === 'BALLOOM' ? '#FCA5A5' : '#86EFAC');
+    return;
+  }
+
+  const bob = Math.round(Math.sin(enemy.animTimer * 8) * 2);
+
+  // Ground shadow
+  px(ctx, cx - 8, cy + 10, 16, 4, 'rgba(0,0,0,0.32)');
+
+  if (enemy.type === 'BALLOOM') {
+    // Red Balloon (Bóng bay đỏ)
+    px(ctx, cx - 10, cy - 10 + bob, 20, 18, '#991B1B'); // outline/shadow
+    px(ctx, cx - 9, cy - 11 + bob, 18, 17, '#EF4444'); // bright crimson
+    px(ctx, cx - 7, cy - 13 + bob, 14, 2, '#EF4444');
+    px(ctx, cx - 6, cy + 6 + bob, 12, 3, '#DC2626');
+    // Glossy highlight
+    px(ctx, cx - 7, cy - 9 + bob, 4, 4, '#FCA5A5');
+    // Eyes (classic wide mischievous eyes)
+    const eyeOff = enemy.dir === 'left' ? -2 : enemy.dir === 'right' ? 2 : 0;
+    px(ctx, cx - 6 + eyeOff, cy - 5 + bob, 4, 5, '#FFFFFF');
+    px(ctx, cx + 2 + eyeOff, cy - 5 + bob, 4, 5, '#FFFFFF');
+    px(ctx, cx - 5 + eyeOff, cy - 4 + bob, 2, 3, '#0F172A');
+    px(ctx, cx + 3 + eyeOff, cy - 4 + bob, 2, 3, '#0F172A');
+    // Mouth grin
+    px(ctx, cx - 4, cy + 2 + bob, 8, 2, '#450A0A');
+  } else {
+    // Green Onion (Hành tây xanh - fast chaser)
+    // Leafy onion sprout on top
+    const leafSway = Math.sin(time * 12) > 0 ? 1 : -1;
+    px(ctx, cx - 2 + leafSway, cy - 16 + bob, 4, 5, '#4ADE80');
+    px(ctx, cx - 6, cy - 14 + bob, 4, 3, '#22C55E');
+    px(ctx, cx + 2, cy - 14 + bob, 4, 3, '#22C55E');
+
+    // Onion bulb body
+    px(ctx, cx - 10, cy - 8 + bob, 20, 16, '#14532D');
+    px(ctx, cx - 9, cy - 9 + bob, 18, 15, '#16A34A');
+    px(ctx, cx - 6, cy - 11 + bob, 12, 3, '#22C55E');
+    px(ctx, cx - 7, cy - 6 + bob, 4, 8, '#4ADE80');
+
+    // Feet/roots scuttling
+    const step = Math.floor(enemy.animTimer * 14) % 2;
+    px(ctx, cx - 7, cy + 7 + (step ? 0 : 2), 4, 4, '#15803D');
+    px(ctx, cx + 3, cy + 7 + (step ? 2 : 0), 4, 4, '#15803D');
+
+    // Sharp chaser eyes (glow yellow when locked onto player!)
+    const eyeColor = enemy.chasing ? '#FEF08A' : '#FFFFFF';
+    const eyeOff = enemy.dir === 'left' ? -2 : enemy.dir === 'right' ? 2 : 0;
+    px(ctx, cx - 6 + eyeOff, cy - 4 + bob, 5, 4, eyeColor);
+    px(ctx, cx + 1 + eyeOff, cy - 4 + bob, 5, 4, eyeColor);
+    px(ctx, cx - 4 + eyeOff, cy - 3 + bob, 2, 2, '#991B1B');
+    px(ctx, cx + 2 + eyeOff, cy - 3 + bob, 2, 2, '#991B1B');
+    // Angry brow
+    px(ctx, cx - 6 + eyeOff, cy - 5 + bob, 4, 1, '#052E16');
+    px(ctx, cx + 2 + eyeOff, cy - 5 + bob, 4, 1, '#052E16');
+  }
+}
+
+export function drawParticlesAndPopups(
+  ctx: CanvasRenderingContext2D,
+  particles: Particle[],
+  popups: FloatingText[]
+): void {
+  for (const p of particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    px(ctx, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size, p.color);
+    ctx.restore();
+  }
+  for (const f of popups) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, f.life * 1.6);
+    ctx.font = 'bold 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000000';
+    ctx.fillText(f.text, Math.round(f.x) + 1, Math.round(f.y) + 1);
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, Math.round(f.x), Math.round(f.y));
+    ctx.restore();
+  }
+}
+
+export function renderWorld(
+  ctx: CanvasRenderingContext2D,
+  grid: TileType[][],
+  door: ExitDoor,
+  revealedItems: RevealedItem[],
+  brickAnims: BrickBreakAnim[],
+  bombs: Bomb[],
+  flames: Flame[],
+  enemies: Enemy[],
+  player: Player,
+  particles: Particle[],
+  popups: FloatingText[],
+  time: number,
+  shakeX: number,
+  shakeY: number
+): void {
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.translate(Math.round(shakeX), Math.round(shakeY));
+
+  drawGrassBackground(ctx);
+  drawExitDoor(ctx, door, time);
+
+  for (const item of revealedItems) {
+    drawPowerUp(ctx, item, time);
+  }
+
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      if (grid[r][c] === TileType.SOLID) {
+        drawSolidWall(ctx, c, r);
+      } else if (grid[r][c] === TileType.BRICK) {
+        drawBrickBlock(ctx, c, r);
+      }
+    }
+  }
+
+  for (const anim of brickAnims) {
+    drawBrickBreak(ctx, anim);
+  }
+
+  for (const bomb of bombs) {
+    drawBomb(ctx, bomb, time);
+  }
+
+  for (const flame of flames) {
+    drawFlame(ctx, flame);
+  }
+
+  for (const enemy of enemies) {
+    drawEnemy(ctx, enemy, time);
+  }
+
+  drawPlayer(ctx, player, time);
+  drawParticlesAndPopups(ctx, particles, popups);
+
+  ctx.restore();
+}

@@ -1,0 +1,10 @@
+{
+  "appId": "com.retro.bomberman1985",
+  "appName": "Bomberman 1985",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#0B120E",
+    "allowMixedContent": true
+  }
+}
