@@ -46,6 +46,9 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Configure immersive fullscreen Android activity and theme
+        run: node .github/scripts/patch-android-fullscreen.mjs
+
       - name: Build Debug APK
         working-directory: android
         run: |

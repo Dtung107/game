@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { Menu } from 'lucide-react';
 import { Direction } from '../game/types';
 
 interface DPadControlProps {
@@ -68,7 +69,7 @@ export const DPadControl: React.FC<DPadControlProps> = ({
     updateDir(null);
   };
 
-  const padSize = compact ? 'w-32 h-32' : 'w-36 h-36 sm:w-40 sm:h-40';
+  const padSize = compact ? 'w-34 h-34' : 'w-36 h-36 sm:w-40 sm:h-40';
 
   return (
     <div
@@ -155,13 +156,15 @@ export const DPadControl: React.FC<DPadControlProps> = ({
   );
 };
 
-interface BombButtonProps {
+interface BombWithMenuProps {
   onBombPress: () => void;
+  onMenuPress: () => void;
   compact?: boolean;
 }
 
-export const BombButton: React.FC<BombButtonProps> = ({
+export const BombWithMenu: React.FC<BombWithMenuProps> = ({
   onBombPress,
+  onMenuPress,
   compact = false,
 }) => {
   const [bombPressed, setBombPressed] = useState(false);
@@ -187,47 +190,67 @@ export const BombButton: React.FC<BombButtonProps> = ({
   const bombSize = compact ? 'w-22 h-22' : 'w-24 h-24 sm:w-26 sm:h-26';
 
   return (
-    <button
-      type="button"
-      aria-label="Đặt bom"
-      onPointerDown={handleBombPointerDown}
-      onPointerUp={handleBombPointerEnd}
-      onPointerLeave={handleBombPointerEnd}
-      onPointerCancel={handleBombPointerEnd}
-      className={`touch-pad ${bombSize} rounded-full border-4 border-[#7F1D1D] flex flex-col items-center justify-center shadow-[0_6px_0_#450A0A] transition-transform duration-75 select-none shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-        bombPressed
-          ? 'bg-[#DC2626] translate-y-[4px] shadow-[0_2px_0_#450A0A]'
-          : 'bg-[#EF4444] hover:bg-[#F87171]'
-      }`}
-    >
-      <svg className="w-8 h-8 mb-0.5" viewBox="0 0 24 24" fill="none">
-        <rect x="7" y="9" width="10" height="10" rx="4" fill="#111827" />
-        <rect x="9" y="11" width="3" height="3" fill="#94A3B8" />
-        <rect x="10" y="6" width="4" height="3" fill="#475569" />
-        <rect x="13" y="4" width="3" height="2" fill="#F59E0B" />
-        <rect x="16" y="2" width="3" height="3" fill="#FEF08A" />
-      </svg>
-      <span className="font-arcade text-xs font-bold tracking-wider text-white">
-        ĐẶT BOM
-      </span>
-    </button>
+    <div className="flex flex-col items-center gap-3 shrink-0 select-none">
+      {/* Compact Menu Button directly above Bomb Button */}
+      <button
+        type="button"
+        onClick={onMenuPress}
+        aria-label="Mở menu game"
+        className="flex items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-[#1B261F] hover:bg-[#243329] active:translate-y-0.5 px-3.5 py-2 text-xs font-bold tracking-wider text-slate-100 shadow-md transition-all cursor-pointer min-h-[40px]"
+      >
+        <Menu className="w-4 h-4 text-amber-300" />
+        <span className="font-arcade">MENU</span>
+      </button>
+
+      {/* Tactile Arcade Bomb Button */}
+      <button
+        type="button"
+        aria-label="Đặt bom"
+        onPointerDown={handleBombPointerDown}
+        onPointerUp={handleBombPointerEnd}
+        onPointerLeave={handleBombPointerEnd}
+        onPointerCancel={handleBombPointerEnd}
+        className={`touch-pad ${bombSize} rounded-full border-4 border-[#7F1D1D] flex flex-col items-center justify-center shadow-[0_6px_0_#450A0A] transition-transform duration-75 select-none shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+          bombPressed
+            ? 'bg-[#DC2626] translate-y-[4px] shadow-[0_2px_0_#450A0A]'
+            : 'bg-[#EF4444] hover:bg-[#F87171]'
+        }`}
+      >
+        <svg className="w-8 h-8 mb-0.5" viewBox="0 0 24 24" fill="none">
+          <rect x="7" y="9" width="10" height="10" rx="4" fill="#111827" />
+          <rect x="9" y="11" width="3" height="3" fill="#94A3B8" />
+          <rect x="10" y="6" width="4" height="3" fill="#475569" />
+          <rect x="13" y="4" width="3" height="2" fill="#F59E0B" />
+          <rect x="16" y="2" width="3" height="3" fill="#FEF08A" />
+        </svg>
+        <span className="font-arcade text-xs font-bold tracking-wider text-white">
+          ĐẶT BOM
+        </span>
+      </button>
+    </div>
   );
 };
 
 interface TouchControlsProps {
   onDirectionChange: (dir: Direction | null) => void;
   onBombPress: () => void;
+  onMenuPress: () => void;
   compact?: boolean;
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   onDirectionChange,
   onBombPress,
+  onMenuPress,
   compact = false,
 }) => {
   return (
-    <div className="touch-pad flex w-full items-center justify-between px-4 sm:px-8 py-2 select-none">
-      <BombButton onBombPress={onBombPress} compact={compact} />
+    <div className="touch-pad flex w-full items-end justify-between px-4 sm:px-8 py-2.5 select-none">
+      <BombWithMenu
+        onBombPress={onBombPress}
+        onMenuPress={onMenuPress}
+        compact={compact}
+      />
       <DPadControl onDirectionChange={onDirectionChange} compact={compact} />
     </div>
   );
