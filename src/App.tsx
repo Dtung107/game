@@ -41,6 +41,7 @@ const INITIAL_HUD: HudSnapshot = {
   maxBombs: 1,
   activeBombs: 0,
   fireRange: 1,
+  hasRemote: false,
   enemiesRemaining: 5,
   doorUnlocked: false,
   timeLeft: 200,
@@ -76,6 +77,7 @@ export default function App() {
   const heldKeysRef = useRef<Set<string>>(new Set());
   const touchDirRef = useRef<Direction | null>(null);
   const bombQueuedRef = useRef<boolean>(false);
+  const remoteDetonateQueuedRef = useRef<boolean>(false);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [muted, setMuted] = useState<boolean>(() => retroAudio.isMuted());
@@ -138,6 +140,14 @@ export default function App() {
     }
   }, []);
 
+  const handleTouchDetonate = useCallback(() => {
+    retroAudio.unlock();
+    const status = engineRef.current?.getStatus();
+    if (status === 'PLAYING') {
+      remoteDetonateQueuedRef.current = true;
+    }
+  }, []);
+
   // Initialize game engine & 60fps loop once
   useEffect(() => {
     const engine = new BombermanEngine((snapshot) => {
@@ -161,8 +171,17 @@ export default function App() {
       const right = keys.has('ArrowRight') || keys.has('KeyD') || tDir === 'right';
       const bombJustPressed = bombQueuedRef.current;
       bombQueuedRef.current = false;
+      const remoteDetonateJustPressed = remoteDetonateQueuedRef.current;
+      remoteDetonateQueuedRef.current = false;
 
-      engine.update(rawDt, { up, down, left, right, bombJustPressed });
+      engine.update(rawDt, {
+        up,
+        down,
+        left,
+        right,
+        bombJustPressed,
+        remoteDetonateJustPressed,
+      });
 
       const canvas = canvasRef.current;
       if (canvas) {
@@ -221,6 +240,16 @@ export default function App() {
             bombQueuedRef.current = true;
           }
         }
+        if (
+          e.code === 'KeyX' ||
+          e.code === 'KeyE' ||
+          e.code === 'ShiftLeft' ||
+          e.code === 'ShiftRight'
+        ) {
+          if (!e.repeat) {
+            remoteDetonateQueuedRef.current = true;
+          }
+        }
       }
 
       heldKeysRef.current.add(e.code);
@@ -234,6 +263,7 @@ export default function App() {
       heldKeysRef.current.clear();
       touchDirRef.current = null;
       bombQueuedRef.current = false;
+      remoteDetonateQueuedRef.current = false;
     };
 
     const handleVisibility = () => {
@@ -269,12 +299,15 @@ export default function App() {
             : 'items-center justify-center'
         }`}
       >
-        {/* Left Edge Wing (Landscape Handheld): Menu above Bomb Button flush left */}
+        {/* Left Edge Wing (Landscape Handheld): Menu, Kích nổ & Bomb Button flush left */}
         {isLandscapeHandheld && (
           <div className="flex h-full shrink-0 items-center justify-start px-3 sm:px-5">
             <BombWithMenu
               onBombPress={handleTouchBomb}
+              onDetonatePress={handleTouchDetonate}
               onMenuPress={handleOpenMenu}
+              hasRemote={hud.hasRemote}
+              activeBombs={hud.activeBombs}
               compact
             />
           </div>
@@ -393,7 +426,7 @@ export default function App() {
 
                 {!isLandscapeHandheld && (
                   <p className="mt-4 text-[11px] sm:text-xs text-slate-300">
-                    Mũi tên / WASD Di chuyển · Space Đặt bom · Esc Mở menu
+                    Mũi tên / WASD Di chuyển · Space Đặt bom · X Kích nổ · Esc Mở menu
                   </p>
                 )}
               </div>
@@ -565,7 +598,10 @@ export default function App() {
             <TouchControls
               onDirectionChange={handleTouchDirection}
               onBombPress={handleTouchBomb}
+              onDetonatePress={handleTouchDetonate}
               onMenuPress={handleOpenMenu}
+              hasRemote={hud.hasRemote}
+              activeBombs={hud.activeBombs}
             />
           </div>
         </section>

@@ -158,16 +158,23 @@ export const DPadControl: React.FC<DPadControlProps> = ({
 
 interface BombWithMenuProps {
   onBombPress: () => void;
+  onDetonatePress: () => void;
   onMenuPress: () => void;
+  hasRemote: boolean;
+  activeBombs: number;
   compact?: boolean;
 }
 
 export const BombWithMenu: React.FC<BombWithMenuProps> = ({
   onBombPress,
+  onDetonatePress,
   onMenuPress,
+  hasRemote,
+  activeBombs,
   compact = false,
 }) => {
   const [bombPressed, setBombPressed] = useState(false);
+  const [detonatePressed, setDetonatePressed] = useState(false);
 
   const handleBombPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -187,11 +194,31 @@ export const BombWithMenu: React.FC<BombWithMenuProps> = ({
     setBombPressed(false);
   };
 
-  const bombSize = compact ? 'w-22 h-22' : 'w-24 h-24 sm:w-26 sm:h-26';
+  const handleDetonatePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (!hasRemote) return;
+    setDetonatePressed(true);
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(22);
+      } catch {
+        // ignore
+      }
+    }
+    onDetonatePress();
+  };
+
+  const handleDetonatePointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    setDetonatePressed(false);
+  };
+
+  const bombSize = compact ? 'w-20 h-20' : 'w-24 h-24 sm:w-26 sm:h-26';
+  const canDetonateNow = hasRemote && activeBombs > 0;
 
   return (
-    <div className="flex flex-col items-center gap-3 shrink-0 select-none">
-      {/* Compact Menu Button directly above Bomb Button */}
+    <div className="flex flex-col items-center gap-2.5 shrink-0 select-none">
+      {/* Compact Menu Button at top of left control cluster */}
       <button
         type="button"
         onClick={onMenuPress}
@@ -200,6 +227,33 @@ export const BombWithMenu: React.FC<BombWithMenuProps> = ({
       >
         <Menu className="w-4 h-4 text-amber-300" />
         <span className="font-arcade">MENU</span>
+      </button>
+
+      {/* Remote Detonator (Kích nổ nhanh) button — unlocks when player collects Remote item */}
+      <button
+        type="button"
+        disabled={!hasRemote}
+        aria-label="Kích nổ nhanh"
+        onPointerDown={handleDetonatePointerDown}
+        onPointerUp={handleDetonatePointerEnd}
+        onPointerLeave={handleDetonatePointerEnd}
+        onPointerCancel={handleDetonatePointerEnd}
+        className={`touch-pad flex items-center justify-center gap-1.5 rounded-full border-2 px-3.5 py-2 text-[11px] font-arcade font-bold tracking-wider transition-all select-none min-h-[42px] ${
+          !hasRemote
+            ? 'border-dashed border-white/15 bg-[#121A15] text-slate-500 opacity-60 cursor-not-allowed'
+            : canDetonateNow
+              ? `border-amber-300 bg-sky-500 text-slate-950 shadow-[0_4px_0_#0369A1] ${
+                  detonatePressed ? 'translate-y-[3px] shadow-[0_1px_0_#0369A1]' : 'animate-pulse'
+                }`
+              : `border-sky-400/60 bg-sky-900/60 text-sky-200 shadow-[0_3px_0_#0C4A6E] ${
+                  detonatePressed ? 'translate-y-[2px]' : ''
+                }`
+        }`}
+      >
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M9.5 1L3 9h4.5L6.5 15L13 7H8.5L9.5 1Z" />
+        </svg>
+        <span>KÍCH NỔ</span>
       </button>
 
       {/* Tactile Arcade Bomb Button */}
@@ -216,7 +270,7 @@ export const BombWithMenu: React.FC<BombWithMenuProps> = ({
             : 'bg-[#EF4444] hover:bg-[#F87171]'
         }`}
       >
-        <svg className="w-8 h-8 mb-0.5" viewBox="0 0 24 24" fill="none">
+        <svg className="w-7 h-7 mb-0.5" viewBox="0 0 24 24" fill="none">
           <rect x="7" y="9" width="10" height="10" rx="4" fill="#111827" />
           <rect x="9" y="11" width="3" height="3" fill="#94A3B8" />
           <rect x="10" y="6" width="4" height="3" fill="#475569" />
@@ -234,21 +288,30 @@ export const BombWithMenu: React.FC<BombWithMenuProps> = ({
 interface TouchControlsProps {
   onDirectionChange: (dir: Direction | null) => void;
   onBombPress: () => void;
+  onDetonatePress: () => void;
   onMenuPress: () => void;
+  hasRemote: boolean;
+  activeBombs: number;
   compact?: boolean;
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   onDirectionChange,
   onBombPress,
+  onDetonatePress,
   onMenuPress,
+  hasRemote,
+  activeBombs,
   compact = false,
 }) => {
   return (
     <div className="touch-pad flex w-full items-end justify-between px-4 sm:px-8 py-2.5 select-none">
       <BombWithMenu
         onBombPress={onBombPress}
+        onDetonatePress={onDetonatePress}
         onMenuPress={onMenuPress}
+        hasRemote={hasRemote}
+        activeBombs={activeBombs}
         compact={compact}
       />
       <DPadControl onDirectionChange={onDirectionChange} compact={compact} />

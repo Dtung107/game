@@ -16,7 +16,7 @@ export enum TileType {
   BRICK = 2,
 }
 
-export type PowerUpType = 'BOMB_UP' | 'FIRE_UP';
+export type PowerUpType = 'BOMB_UP' | 'FIRE_UP' | 'REMOTE';
 
 export type EnemyType = 'BALLOOM' | 'ONION';
 
@@ -50,6 +50,7 @@ export interface Player {
   speed: number; // pixels/sec
   maxBombs: number;
   fireRange: number;
+  hasRemote: boolean;
   lives: number;
   alive: boolean;
   deathTimer: number;
@@ -98,11 +99,18 @@ export interface BrickBreakAnim {
   timer: number;
 }
 
+export type ParticleKind = 'rubble' | 'dust' | 'spark';
+
 export interface Particle {
+  kind: ParticleKind;
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   vx: number;
   vy: number;
+  gravity: number;
+  drag: number;
   size: number;
   color: string;
   life: number;
@@ -123,6 +131,7 @@ export interface InputState {
   left: boolean;
   right: boolean;
   bombJustPressed: boolean;
+  remoteDetonateJustPressed: boolean;
 }
 
 export interface HudSnapshot {
@@ -134,6 +143,7 @@ export interface HudSnapshot {
   maxBombs: number;
   activeBombs: number;
   fireRange: number;
+  hasRemote: boolean;
   enemiesRemaining: number;
   doorUnlocked: boolean;
   timeLeft: number;

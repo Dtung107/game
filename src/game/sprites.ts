@@ -171,12 +171,20 @@ export function drawPowerUp(
     // Small "+" badge top-right
     px(ctx, x + 20, y + 8, 2, 6, '#4ADE80');
     px(ctx, x + 18, y + 10, 6, 2, '#4ADE80');
-  } else {
+  } else if (item.type === 'FIRE_UP') {
     // Fire Up flame icon
     px(ctx, x + 13, y + 8, 6, 14, '#F97316');
     px(ctx, x + 10, y + 12, 12, 10, '#EF4444');
     px(ctx, x + 13, y + 14, 6, 8, '#FACC15');
     px(ctx, x + 15, y + 17, 2, 5, '#FEF9C3');
+  } else {
+    // Remote Detonator icon (classic 8-bit detonator switch + signal)
+    px(ctx, x + 19, y + 7, 2, 6, '#94A3B8'); // antenna
+    px(ctx, x + 18, y + 6, 4, 2, '#EF4444'); // red signal tip
+    px(ctx, x + 10, y + 12, 12, 12, '#0284C7'); // blue-cyan remote casing
+    px(ctx, x + 11, y + 13, 10, 10, '#38BDF8');
+    px(ctx, x + 13, y + 16, 6, 4, '#EF4444'); // big red trigger button
+    px(ctx, x + 14, y + 17, 2, 2, '#FEF08A'); // button gleam
   }
 }
 
@@ -402,9 +410,28 @@ export function drawParticlesAndPopups(
   popups: FloatingText[]
 ): void {
   for (const p of particles) {
+    const t = Math.max(0, p.life / p.maxLife);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-    px(ctx, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size, p.color);
+    ctx.globalAlpha = p.kind === 'dust' ? t * 0.65 : t;
+
+    if (p.kind === 'spark') {
+      // Crisp 8-bit electric spark streak from previous to current position
+      const dx = p.x - p.prevX;
+      const dy = p.y - p.prevY;
+      const midX = p.x - dx * 0.65;
+      const midY = p.y - dy * 0.65;
+      px(ctx, midX - 1, midY - 1, 2, 2, p.color);
+      px(ctx, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size, '#FEF9C3');
+    } else if (p.kind === 'rubble') {
+      // Brick chunk with tiny dark outline shadow for 8-bit contrast
+      px(ctx, p.x - p.size / 2 + 1, p.y - p.size / 2 + 1, p.size, p.size, 'rgba(0,0,0,0.35)');
+      px(ctx, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size, p.color);
+    } else {
+      // Mortar dust puff
+      const s = Math.max(2, Math.round(p.size * (0.6 + (1 - t) * 0.7)));
+      px(ctx, p.x - s / 2, p.y - s / 2, s, s, p.color);
+    }
+
     ctx.restore();
   }
   for (const f of popups) {

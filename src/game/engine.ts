@@ -95,6 +95,7 @@ export class BombermanEngine {
       speed: 112,
       maxBombs: 1,
       fireRange: 1,
+      hasRemote: false,
       lives: 3,
       alive: true,
       deathTimer: 0,
@@ -253,6 +254,9 @@ export class BombermanEngine {
     };
     for (let i = 0; i < bombUpCount; i++) placeHiddenPowerUp('BOMB_UP');
     for (let i = 0; i < fireUpCount; i++) placeHiddenPowerUp('FIRE_UP');
+    if (!isDemo && !this.player.hasRemote) {
+      placeHiddenPowerUp('REMOTE');
+    }
 
     // 3. Spawn enemies on open tiles away from player spawn
     const openSpots: { col: number; row: number }[] = [];
@@ -450,6 +454,20 @@ export class BombermanEngine {
       this.tryPlaceBomb();
     }
 
+    // Remote detonate earliest bomb when player has Remote item
+    if (input.remoteDetonateJustPressed && p.hasRemote && this.bombs.length > 0) {
+      let oldestIdx = 0;
+      for (let i = 1; i < this.bombs.length; i++) {
+        if (this.bombs[i].timer < this.bombs[oldestIdx].timer) {
+          oldestIdx = i;
+        }
+      }
+      const targetBomb = this.bombs.splice(oldestIdx, 1)[0];
+      retroAudio.playDetonateTrigger();
+      this.detonateBomb(targetBomb);
+      this.pushHud(true);
+    }
+
     // Determine movement vector
     let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
@@ -633,27 +651,22 @@ export class BombermanEngine {
       tiles,
     });
 
-    // Spawn ember sparks along explosion
+    // Spawn electric & fire sparks along explosion cross
     for (const ft of tiles) {
       const cx = (ft.col + 0.5) * TILE_SIZE;
       const cy = (ft.row + 0.5) * TILE_SIZE;
-      for (let s = 0; s < 3; s++) {
-        this.particles.push({
-          x: cx + (Math.random() - 0.5) * 14,
-          y: cy + (Math.random() - 0.5) * 14,
-          vx: (Math.random() - 0.5) * 90,
-          vy: (Math.random() - 0.5) * 90,
-          size: 3,
-          color: Math.random() > 0.4 ? '#FACC15' : '#F97316',
-          life: 0.35 + Math.random() * 0.2,
-          maxLife: 0.55,
-        });
-      }
+      this.spawnSparks(cx, cy, ft.kind === 'center' ? 8 : 4, false);
 
       // Chain-detonate any bomb hit by this flame
       for (const other of this.bombs) {
         if (other.col === ft.col && other.row === ft.row && other.timer > 0.04) {
           other.timer = 0.04;
+          this.spawnSparks(
+            (other.col + 0.5) * TILE_SIZE,
+            (other.row + 0.5) * TILE_SIZE,
+            6,
+            true
+          );
         }
       }
     }
@@ -713,6 +726,11 @@ export class BombermanEngine {
     this.brickAnims.push({ col, row, timer: 0.32 });
     this.addScore(10);
 
+    const cx = (col + 0.5) * TILE_SIZE;
+    const cy = (row + 0.5) * TILE_SIZE;
+    this.spawnBrickDebris(cx, cy);
+    this.spawnSparks(cx, cy, 5, false);
+
     const key = this.cellKey(col, row);
     const hidden = this.hiddenCells.get(key);
     if (hidden) {
@@ -757,6 +775,12 @@ export class BombermanEngine {
         for (let k = this.revealedItems.length - 1; k >= 0; k--) {
           const item = this.revealedItems[k];
           if (item.spawnImmunity <= 0 && item.col === ft.col && item.row === ft.row) {
+            this.spawnSparks(
+              (item.col + 0.5) * TILE_SIZE,
+              (item.row + 0.5) * TILE_SIZE,
+              8,
+              true
+            );
             this.revealedItems.splice(k, 1);
           }
         }
@@ -783,18 +807,30 @@ export class BombermanEngine {
       life: 0.9,
     });
 
+    const shardColors =
+      enemy.type === 'BALLOOM'
+        ? ['#EF4444', '#FCA5A5', '#B91C1C']
+        : ['#4ADE80', '#22C55E', '#FEF08A'];
     for (let i = 0; i < 10; i++) {
-      this.particles.push({
+      const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.4;
+      const spd = 65 + Math.random() * 85;
+      this.pushParticle({
+        kind: 'rubble',
         x: enemy.x,
         y: enemy.y,
-        vx: (Math.random() - 0.5) * 120,
-        vy: (Math.random() - 0.5) * 120,
+        prevX: enemy.x,
+        prevY: enemy.y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 35,
+        gravity: 240,
+        drag: 0.96,
         size: 4,
-        color: enemy.type === 'BALLOOM' ? '#EF4444' : '#4ADE80',
+        color: shardColors[i % shardColors.length],
         life: 0.45,
         maxLife: 0.45,
       });
     }
+    this.spawnSparks(enemy.x, enemy.y, 6, true);
 
     // Unlock exit door if all enemies are now defeated
     const aliveCount = this.enemies.filter((e) => e.alive).length;
@@ -1023,7 +1059,7 @@ export class BombermanEngine {
             color: '#60A5FA',
             life: 1.0,
           });
-        } else {
+        } else if (item.type === 'FIRE_UP') {
           this.player.fireRange = Math.min(7, this.player.fireRange + 1);
           this.popups.push({
             x: (item.col + 0.5) * TILE_SIZE,
@@ -1031,6 +1067,15 @@ export class BombermanEngine {
             text: '+1 LỬA',
             color: '#FB923C',
             life: 1.0,
+          });
+        } else {
+          this.player.hasRemote = true;
+          this.popups.push({
+            x: (item.col + 0.5) * TILE_SIZE,
+            y: item.row * TILE_SIZE,
+            text: '+KÍCH NỔ!',
+            color: '#38BDF8',
+            life: 1.2,
           });
         }
         this.pushHud(true);
@@ -1063,9 +1108,98 @@ export class BombermanEngine {
     }
   }
 
+  private pushParticle(p: Particle): void {
+    if (this.particles.length >= 240) {
+      this.particles.shift();
+    }
+    this.particles.push(p);
+  }
+
+  private spawnBrickDebris(cx: number, cy: number): void {
+    const brickPalette = ['#D2642A', '#EB8A4B', '#943A10', '#BA501D'];
+    for (let i = 0; i < 9; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 45 + Math.random() * 95;
+      const x = cx + (Math.random() - 0.5) * 16;
+      const y = cy + (Math.random() - 0.5) * 16;
+      const maxLife = 0.4 + Math.random() * 0.25;
+      this.pushParticle({
+        kind: 'rubble',
+        x,
+        y,
+        prevX: x,
+        prevY: y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 65,
+        gravity: 340,
+        drag: 0.97,
+        size: i % 3 === 0 ? 5 : 4,
+        color: brickPalette[i % brickPalette.length],
+        life: maxLife,
+        maxLife,
+      });
+    }
+
+    const dustPalette = ['#D6D3D1', '#A8A29E', '#E7E5E4'];
+    for (let i = 0; i < 6; i++) {
+      const x = cx + (Math.random() - 0.5) * 20;
+      const y = cy + (Math.random() - 0.5) * 20;
+      const maxLife = 0.45 + Math.random() * 0.25;
+      this.pushParticle({
+        kind: 'dust',
+        x,
+        y,
+        prevX: x,
+        prevY: y,
+        vx: (Math.random() - 0.5) * 36,
+        vy: -15 - Math.random() * 28,
+        gravity: -18,
+        drag: 0.93,
+        size: 5,
+        color: dustPalette[i % dustPalette.length],
+        life: maxLife,
+        maxLife,
+      });
+    }
+  }
+
+  private spawnSparks(cx: number, cy: number, count: number, electricBlue: boolean): void {
+    const sparkPalette = electricBlue
+      ? ['#38BDF8', '#7DD3FC', '#FACC15']
+      : ['#FACC15', '#38BDF8', '#F97316'];
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 130 + Math.random() * 130;
+      const x = cx + (Math.random() - 0.5) * 10;
+      const y = cy + (Math.random() - 0.5) * 10;
+      const maxLife = 0.22 + Math.random() * 0.16;
+      this.pushParticle({
+        kind: 'spark',
+        x,
+        y,
+        prevX: x,
+        prevY: y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        gravity: 90,
+        drag: 0.9,
+        size: 3,
+        color: sparkPalette[i % sparkPalette.length],
+        life: maxLife,
+        maxLife,
+      });
+    }
+  }
+
   private updateParticlesAndPopups(dt: number): void {
+    const dragStep = dt * 60;
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
+      p.prevX = p.x;
+      p.prevY = p.y;
+      const damping = Math.pow(p.drag, dragStep);
+      p.vx *= damping;
+      p.vy = p.vy * damping + p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.life -= dt;
@@ -1104,6 +1238,7 @@ export class BombermanEngine {
       maxBombs: this.player.maxBombs,
       activeBombs: this.bombs.length,
       fireRange: this.player.fireRange,
+      hasRemote: this.player.hasRemote,
       enemiesRemaining: this.enemies.filter((e) => e.alive).length,
       doorUnlocked: this.door.unlocked,
       timeLeft: Math.ceil(this.timeLeft),

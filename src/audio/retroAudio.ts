@@ -118,6 +118,10 @@ class RetroAudioEngine {
     this.playTone(180, 95, 0.09, 'triangle', 0.18, 0.02);
   }
 
+  public playDetonateTrigger(): void {
+    this.playTone(880, 1320, 0.06, 'square', 0.2);
+  }
+
   public playExplosion(): void {
     if (!this.ensureReady() || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
