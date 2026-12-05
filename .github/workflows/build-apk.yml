@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -55,8 +58,37 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Prepare named APK file
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Bomberman1985.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Bomberman1985-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Bomberman1985-apk
+          path: Bomberman1985.apk
+
+      - name: Publish direct APK download link (GitHub Release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="apk-latest"
+          TITLE="Bomberman 1985 APK (Build #${{ github.run_number }})"
+          NOTES="Tải trực tiếp file **Bomberman1985.apk** bên dưới để cài lên điện thoại Android."
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Bomberman1985.apk"
+          RELEASE_PAGE="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release upload "$TAG" Bomberman1985.apk --clobber
+          else
+            gh release create "$TAG" Bomberman1985.apk --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES"
+          fi
+
+          {
+            echo "## Tải game Bomberman 1985 (.APK)"
+            echo ""
+            echo "Nhấn trực tiếp vào đường dẫn bên dưới trên điện thoại để tải file APK (không cần giải nén ZIP):"
+            echo ""
+            echo "- **[Tải trực tiếp Bomberman1985.apk](${DIRECT_URL})**"
+            echo "- [Trang Releases](${RELEASE_PAGE})"
+          } >> "$GITHUB_STEP_SUMMARY"

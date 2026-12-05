@@ -81,8 +81,8 @@ export const ApkInstallModal: React.FC<ApkInstallModalProps> = ({ open, onClose 
             </p>
             <ol className="mt-2 space-y-1 text-xs text-slate-300 list-decimal list-inside">
               <li>Đẩy toàn bộ mã nguồn lên kho lưu trữ GitHub của bạn.</li>
-              <li>Mở tab <strong>Actions</strong> trên GitHub → chạy workflow <strong>Build Android APK</strong>.</li>
-              <li>Tải xuống file <strong>Bomberman1985-debug.apk</strong> trong mục Artifacts và cài đặt lên điện thoại Android.</li>
+              <li>Mở tab <strong>Actions</strong> → chạy workflow <strong>Build Android APK</strong>.</li>
+              <li>Khi chạy xong, nhấn link tải trực tiếp <strong>Bomberman1985.apk</strong> ngay trong trang Summary hoặc mục <strong>Releases</strong> để cài lên điện thoại Android.</li>
             </ol>
           </div>
         </div>
