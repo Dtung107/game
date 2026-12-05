@@ -1,3 +1,5 @@
+export const WIDE_GRID_COLS = 31;
+export const COMPACT_GRID_COLS = 15;
 export const GRID_COLS = 31;
 export const GRID_ROWS = 13;
 export const TILE_SIZE = 32;
@@ -7,6 +9,8 @@ export const BOMB_FUSE_SECONDS = 2.5;
 export const FLAME_DURATION_SECONDS = 0.55;
 export const STAGE_TIME_SECONDS = 200;
 export const BONUS_TIME_SECONDS = 35;
+
+export type MapMode = 'WIDE' | 'COMPACT';
 
 export type GameStatus =
   | 'TITLE'
@@ -157,6 +161,7 @@ export interface InputState {
 
 export interface HudSnapshot {
   status: GameStatus;
+  mapMode: MapMode;
   stage: number;
   isBonusStage: boolean;
   score: number;

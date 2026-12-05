@@ -5,6 +5,7 @@ import {
   BONUS_TIME_SECONDS,
   Bomb,
   BrickBreakAnim,
+  COMPACT_GRID_COLS,
   Direction,
   Enemy,
   EnemyType,
@@ -13,12 +14,12 @@ import {
   Flame,
   FlameTile,
   FloatingText,
-  GRID_COLS,
   GRID_ROWS,
   GameStatus,
   HiddenCell,
   HudSnapshot,
   InputState,
+  MapMode,
   Particle,
   Player,
   PowerUpType,
@@ -26,8 +27,7 @@ import {
   STAGE_TIME_SECONDS,
   TILE_SIZE,
   TileType,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
+  WIDE_GRID_COLS,
 } from './types';
 
 const HIGH_SCORE_KEY = 'bomberman85_highscore';
@@ -43,6 +43,7 @@ const ALL_DIRS: Direction[] = ['up', 'down', 'left', 'right'];
 
 export class BombermanEngine {
   private status: GameStatus = 'TITLE';
+  private mapMode: MapMode = 'WIDE';
   private stage: number = 1;
   private isBonusStage: boolean = false;
   private pendingBonusStage: boolean = false;
@@ -92,8 +93,12 @@ export class BombermanEngine {
   private onHudChange: (hud: HudSnapshot) => void;
   private lastHudPush: number = 0;
 
-  constructor(onHudChange: (hud: HudSnapshot) => void) {
+  constructor(
+    onHudChange: (hud: HudSnapshot) => void,
+    initialMapMode: MapMode = 'WIDE'
+  ) {
     this.onHudChange = onHudChange;
+    this.mapMode = initialMapMode;
     try {
       const saved = localStorage.getItem(HIGH_SCORE_KEY);
       if (saved) this.highScore = Math.max(0, parseInt(saved, 10) || 0);
@@ -102,6 +107,35 @@ export class BombermanEngine {
     }
     this.player = this.createFreshPlayer();
     this.setupStage(1, true, false);
+    this.snapCamera();
+    this.pushHud(true);
+  }
+
+  private get gridCols(): number {
+    return this.mapMode === 'COMPACT' ? COMPACT_GRID_COLS : WIDE_GRID_COLS;
+  }
+
+  private get worldWidth(): number {
+    return this.gridCols * TILE_SIZE;
+  }
+
+  private get worldHeight(): number {
+    return GRID_ROWS * TILE_SIZE;
+  }
+
+  public getMapMode(): MapMode {
+    return this.mapMode;
+  }
+
+  public setMapMode(mode: MapMode): void {
+    if (this.mapMode === mode) return;
+    this.mapMode = mode;
+    this.player.passThroughBombIds.clear();
+    if (this.status === 'TITLE') {
+      this.setupStage(1, true, false);
+    } else {
+      this.setupStage(this.stage, false, this.isBonusStage);
+    }
     this.snapCamera();
     this.pushHud(true);
   }
@@ -218,8 +252,15 @@ export class BombermanEngine {
   }
 
   private snapCamera(): void {
-    const maxCamX = Math.max(0, WORLD_WIDTH - this.lastCamW);
-    const maxCamY = Math.max(0, WORLD_HEIGHT - this.lastCamH);
+    if (this.mapMode === 'COMPACT') {
+      this.camX = 0;
+      this.camY = 0;
+      this.lastCamW = this.worldWidth;
+      this.lastCamH = this.worldHeight;
+      return;
+    }
+    const maxCamX = Math.max(0, this.worldWidth - this.lastCamW);
+    const maxCamY = Math.max(0, this.worldHeight - this.lastCamH);
     this.camX = Math.max(0, Math.min(maxCamX, this.player.x - this.lastCamW / 2));
     this.camY = Math.max(0, Math.min(maxCamY, this.player.y - this.lastCamH / 2));
   }
@@ -241,12 +282,12 @@ export class BombermanEngine {
     this.shakeTimer = 0;
     this.bonusWaveTimer = 2.0;
 
-    // 1. Build 31x13 outer concrete walls + inner pillar grid
+    // 1. Build outer concrete walls + inner pillar grid (15x13 or 31x13)
     for (let r = 0; r < GRID_ROWS; r++) {
       const rowArr: TileType[] = [];
-      for (let c = 0; c < GRID_COLS; c++) {
+      for (let c = 0; c < this.gridCols; c++) {
         const isBorder =
-          r === 0 || r === GRID_ROWS - 1 || c === 0 || c === GRID_COLS - 1;
+          r === 0 || r === GRID_ROWS - 1 || c === 0 || c === this.gridCols - 1;
         const isPillar = r % 2 === 0 && c % 2 === 0;
         rowArr.push(isBorder || isPillar ? TileType.SOLID : TileType.EMPTY);
       }
@@ -261,8 +302,8 @@ export class BombermanEngine {
         unlocked: false,
         hitImmunity: 0,
       };
-      this.spawnBonusWave(stageNum, 8);
-      this.player.x = Math.floor(GRID_COLS / 2) * TILE_SIZE + TILE_SIZE / 2;
+      this.spawnBonusWave(stageNum, this.mapMode === 'COMPACT' ? 5 : 8);
+      this.player.x = Math.floor(this.gridCols / 2) * TILE_SIZE + TILE_SIZE / 2;
       this.player.y = Math.floor(GRID_ROWS / 2) * TILE_SIZE + TILE_SIZE / 2;
       return;
     }
@@ -272,7 +313,7 @@ export class BombermanEngine {
     const brickCoords: { col: number; row: number }[] = [];
 
     for (let r = 1; r < GRID_ROWS - 1; r++) {
-      for (let c = 1; c < GRID_COLS - 1; c++) {
+      for (let c = 1; c < this.gridCols - 1; c++) {
         if (this.grid[r][c] !== TileType.EMPTY) continue;
         if ((c <= 2 && r === 1) || (c === 1 && r <= 2)) {
           continue;
@@ -284,9 +325,9 @@ export class BombermanEngine {
       }
     }
 
-    if (brickCoords.length < 14) {
-      for (let r = 2; r < GRID_ROWS - 1 && brickCoords.length < 16; r++) {
-        for (let c = 3; c < GRID_COLS - 1 && brickCoords.length < 16; c++) {
+    if (brickCoords.length < 10) {
+      for (let r = 2; r < GRID_ROWS - 1 && brickCoords.length < 12; r++) {
+        for (let c = 2; c < this.gridCols - 1 && brickCoords.length < 12; c++) {
           if (this.grid[r][c] === TileType.EMPTY) {
             this.grid[r][c] = TileType.BRICK;
             brickCoords.push({ col: c, row: r });
@@ -302,7 +343,7 @@ export class BombermanEngine {
     }
 
     // Hide Exit Door behind a brick away from spawn
-    const exitIdx = brickCoords.findIndex((b) => b.col >= 10);
+    const exitIdx = brickCoords.findIndex((b) => b.col + b.row >= 8);
     const chosenExit =
       exitIdx >= 0 ? brickCoords.splice(exitIdx, 1)[0] : brickCoords.pop()!;
     this.door = {
@@ -352,13 +393,13 @@ export class BombermanEngine {
       }
     }
 
-    // 3. Spawn monsters across open tiles of the 31x13 map
+    // 3. Spawn monsters across open tiles
     const openSpots: { col: number; row: number }[] = [];
     for (let r = 1; r < GRID_ROWS - 1; r++) {
-      for (let c = 1; c < GRID_COLS - 1; c++) {
+      for (let c = 1; c < this.gridCols - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY) {
           const dist = Math.abs(c - 1) + Math.abs(r - 1);
-          if (dist >= 6) {
+          if (dist >= 5) {
             openSpots.push({ col: c, row: r });
           }
         }
@@ -371,13 +412,30 @@ export class BombermanEngine {
     }
 
     const spawnList: EnemyType[] = [];
+    const isCompact = this.mapMode === 'COMPACT';
     if (isDemo) {
-      spawnList.push('BALLOOM', 'BALLOOM', 'BALLOOM', 'ONION', 'ONION', 'BARREL', 'GHOST');
+      spawnList.push(
+        'BALLOOM',
+        'BALLOOM',
+        'ONION',
+        'BARREL',
+        ...(isCompact ? ([] as EnemyType[]) : (['BALLOOM', 'ONION', 'GHOST'] as EnemyType[]))
+      );
     } else {
-      const balloomCount = Math.max(2, 5 - Math.floor(stageNum / 3));
-      const onionCount = Math.min(5, 1 + stageNum);
-      const barrelCount = stageNum >= 2 ? Math.min(4, Math.floor(stageNum / 2) + 1) : 0;
-      const ghostCount = stageNum >= 3 ? Math.min(3, Math.floor((stageNum - 1) / 2)) : 0;
+      const balloomCount = isCompact
+        ? Math.max(2, 4 - Math.floor(stageNum / 3))
+        : Math.max(2, 5 - Math.floor(stageNum / 3));
+      const onionCount = isCompact
+        ? Math.min(3, stageNum)
+        : Math.min(5, 1 + stageNum);
+      const barrelCount =
+        stageNum >= 2
+          ? Math.min(isCompact ? 2 : 4, Math.floor(stageNum / 2) + 1)
+          : 0;
+      const ghostCount =
+        stageNum >= 3
+          ? Math.min(isCompact ? 2 : 3, Math.floor((stageNum - 1) / 2))
+          : 0;
 
       for (let i = 0; i < balloomCount; i++) spawnList.push('BALLOOM');
       for (let i = 0; i < onionCount; i++) spawnList.push('ONION');
@@ -400,7 +458,7 @@ export class BombermanEngine {
     const types: EnemyType[] = ['BALLOOM', 'ONION', 'BARREL', 'GHOST'];
     const spots: { col: number; row: number }[] = [];
     for (let r = 1; r < GRID_ROWS - 1; r++) {
-      for (let c = 1; c < GRID_COLS - 1; c++) {
+      for (let c = 1; c < this.gridCols - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY) {
           const px = Math.floor(this.player.x / TILE_SIZE);
           const py = Math.floor(this.player.y / TILE_SIZE);
@@ -474,7 +532,7 @@ export class BombermanEngine {
     const pCol = Math.floor(this.player.x / TILE_SIZE);
     const pRow = Math.floor(this.player.y / TILE_SIZE);
     for (let r = 1; r < GRID_ROWS - 1; r++) {
-      for (let c = 1; c < GRID_COLS - 1; c++) {
+      for (let c = 1; c < this.gridCols - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY) {
           if (Math.abs(c - pCol) + Math.abs(r - pRow) >= 4) {
             spots.push({ col: c, row: r });
@@ -598,7 +656,7 @@ export class BombermanEngine {
     }
     if (this.demoTimer > 2.4 && this.bombs.length < 3) {
       this.demoTimer = 0;
-      const col = 3 + Math.floor(Math.random() * (GRID_COLS - 6));
+      const col = 3 + Math.floor(Math.random() * Math.max(1, this.gridCols - 6));
       const row = 3 + Math.floor(Math.random() * (GRID_ROWS - 6));
       if (this.grid[row]?.[col] === TileType.EMPTY) {
         this.bombs.push({
@@ -800,7 +858,7 @@ export class BombermanEngine {
     isPlayer: boolean,
     canPassBricks: boolean
   ): boolean {
-    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
+    if (col < 0 || col >= this.gridCols || row < 0 || row >= GRID_ROWS) return false;
     const tile = this.grid[row][col];
     if (tile === TileType.SOLID) return false;
     if (tile === TileType.BRICK) {
@@ -943,7 +1001,7 @@ export class BombermanEngine {
       for (let step = 1; step <= range; step++) {
         const c = originCol + d.dc * step;
         const r = originRow + d.dr * step;
-        if (c < 0 || c >= GRID_COLS || r < 0 || r >= GRID_ROWS) break;
+        if (c < 0 || c >= this.gridCols || r < 0 || r >= GRID_ROWS) break;
 
         const cell = this.grid[r][c];
         if (cell === TileType.SOLID) break;
@@ -1213,8 +1271,8 @@ export class BombermanEngine {
     const step = e.speed * dt;
     e.x += (dx / dist) * step;
     e.y += (dy / dist) * step;
-    e.x = Math.max(1.2 * TILE_SIZE, Math.min(WORLD_WIDTH - 1.2 * TILE_SIZE, e.x));
-    e.y = Math.max(1.2 * TILE_SIZE, Math.min(WORLD_HEIGHT - 1.2 * TILE_SIZE, e.y));
+    e.x = Math.max(1.2 * TILE_SIZE, Math.min(this.worldWidth - 1.2 * TILE_SIZE, e.x));
+    e.y = Math.max(1.2 * TILE_SIZE, Math.min(this.worldHeight - 1.2 * TILE_SIZE, e.y));
     if (Math.abs(dx) > Math.abs(dy)) {
       e.dir = dx < 0 ? 'left' : 'right';
     } else {
@@ -1649,6 +1707,7 @@ export class BombermanEngine {
     this.lastHudPush = now;
     this.onHudChange({
       status: this.status,
+      mapMode: this.mapMode,
       stage: this.stage,
       isBonusStage: this.isBonusStage,
       score: this.score,
@@ -1672,41 +1731,52 @@ export class BombermanEngine {
   }
 
   public render(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
-    const aspect = Math.max(0.45, viewW / Math.max(1, viewH));
-    let camH = Math.max(
-      8.5 * TILE_SIZE,
-      Math.min(
-        WORLD_HEIGHT,
-        Math.round((16.5 * TILE_SIZE) / Math.max(0.75, aspect))
-      )
-    );
-    let camW = camH * aspect;
-    if (camW > WORLD_WIDTH) {
-      camW = WORLD_WIDTH;
-      camH = camW / aspect;
-    }
+    let camW: number;
+    let camH: number;
 
-    this.lastCamW = camW;
-    this.lastCamH = camH;
-
-    const maxCamX = Math.max(0, WORLD_WIDTH - camW);
-    const maxCamY = Math.max(0, WORLD_HEIGHT - camH);
-
-    let targetCamX: number;
-    let targetCamY: number;
-
-    if (this.status === 'TITLE') {
-      // Gentle attract pan across the 31x13 NES arena
-      targetCamX = (Math.sin(this.totalTime * 0.25) * 0.5 + 0.5) * maxCamX;
-      targetCamY = maxCamY * 0.5;
+    if (this.mapMode === 'COMPACT') {
+      camW = this.worldWidth;
+      camH = this.worldHeight;
+      this.lastCamW = camW;
+      this.lastCamH = camH;
+      this.camX = 0;
+      this.camY = 0;
     } else {
-      targetCamX = Math.max(0, Math.min(maxCamX, this.player.x - camW / 2));
-      targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - camH / 2));
-    }
+      const aspect = Math.max(0.45, viewW / Math.max(1, viewH));
+      camH = Math.max(
+        8.5 * TILE_SIZE,
+        Math.min(
+          this.worldHeight,
+          Math.round((16.5 * TILE_SIZE) / Math.max(0.75, aspect))
+        )
+      );
+      camW = camH * aspect;
+      if (camW > this.worldWidth) {
+        camW = this.worldWidth;
+        camH = camW / aspect;
+      }
 
-    const lerp = this.status === 'STAGE_INTRO' ? 1 : 0.14;
-    this.camX += (targetCamX - this.camX) * lerp;
-    this.camY += (targetCamY - this.camY) * lerp;
+      this.lastCamW = camW;
+      this.lastCamH = camH;
+
+      const maxCamX = Math.max(0, this.worldWidth - camW);
+      const maxCamY = Math.max(0, this.worldHeight - camH);
+
+      let targetCamX: number;
+      let targetCamY: number;
+
+      if (this.status === 'TITLE') {
+        targetCamX = (Math.sin(this.totalTime * 0.25) * 0.5 + 0.5) * maxCamX;
+        targetCamY = maxCamY * 0.5;
+      } else {
+        targetCamX = Math.max(0, Math.min(maxCamX, this.player.x - camW / 2));
+        targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - camH / 2));
+      }
+
+      const lerp = this.status === 'STAGE_INTRO' ? 1 : 0.14;
+      this.camX += (targetCamX - this.camX) * lerp;
+      this.camY += (targetCamY - this.camY) * lerp;
+    }
 
     let sx = 0;
     let sy = 0;

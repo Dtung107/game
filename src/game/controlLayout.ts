@@ -1,3 +1,5 @@
+import { MapMode } from './types';
+
 export type ControlId = 'dpad' | 'bomb' | 'detonate';
 
 export interface NormalizedPoint {
@@ -22,6 +24,24 @@ export const DEFAULT_CONTROL_LAYOUT: ControlLayoutConfig = {
 };
 
 const STORAGE_KEY = 'bomberman85_control_layout_v1';
+const MAP_MODE_KEY = 'bomberman85_map_mode_v1';
+
+export function loadMapMode(): MapMode {
+  try {
+    const raw = localStorage.getItem(MAP_MODE_KEY);
+    return raw === 'COMPACT' ? 'COMPACT' : 'WIDE';
+  } catch {
+    return 'WIDE';
+  }
+}
+
+export function saveMapMode(mode: MapMode): void {
+  try {
+    localStorage.setItem(MAP_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function sanitizePoint(val: unknown): NormalizedPoint | null {
   if (!val || typeof val !== 'object') return null;

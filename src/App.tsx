@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { retroAudio } from './audio/retroAudio';
 import { ApkInstallModal } from './components/ApkInstallModal';
+import { SettingsModal } from './components/SettingsModal';
 import {
   BOMB_BASE_SIZE,
   BombButton,
@@ -34,10 +35,19 @@ import {
   DEFAULT_CONTROL_LAYOUT,
   NormalizedPoint,
   loadControlLayout,
+  loadMapMode,
   saveControlLayout,
+  saveMapMode,
 } from './game/controlLayout';
 import { BombermanEngine } from './game/engine';
-import { Direction, HudSnapshot, STAGE_TIME_SECONDS } from './game/types';
+import {
+  COMPACT_GRID_COLS,
+  Direction,
+  GRID_ROWS,
+  HudSnapshot,
+  MapMode,
+  STAGE_TIME_SECONDS,
+} from './game/types';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
 declare global {
@@ -50,6 +60,7 @@ declare global {
 
 const INITIAL_HUD: HudSnapshot = {
   status: 'TITLE',
+  mapMode: 'WIDE',
   stage: 1,
   isBonusStage: false,
   score: 0,
@@ -73,6 +84,7 @@ const INITIAL_HUD: HudSnapshot = {
 
 export default function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<BombermanEngine | null>(null);
   const viewSizeRef = useRef<{ w: number; h: number }>({
@@ -85,14 +97,24 @@ export default function App() {
   const bombQueuedRef = useRef<boolean>(false);
   const remoteDetonateQueuedRef = useRef<boolean>(false);
 
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [mapMode, setMapMode] = useState<MapMode>(() => loadMapMode());
+  const mapModeRef = useRef<MapMode>(mapMode);
+  const [hud, setHud] = useState<HudSnapshot>(() => ({
+    ...INITIAL_HUD,
+    mapMode: loadMapMode(),
+  }));
   const [muted, setMuted] = useState<boolean>(() => retroAudio.isMuted());
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [showInstallModal, setShowInstallModal] = useState<boolean>(false);
   const [viewSize, setViewSize] = useState<{ w: number; h: number }>(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 800,
     h: typeof window !== 'undefined' ? window.innerHeight : 400,
   }));
+  const [compactCanvasBox, setCompactCanvasBox] = useState<{
+    w: number;
+    h: number;
+  }>({ w: 480, h: 416 });
   const [controlLayout, setControlLayout] = useState<ControlLayoutConfig>(() =>
     loadControlLayout()
   );
@@ -165,11 +187,56 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenSettings = useCallback(() => {
+    const status = engineRef.current?.getStatus();
+    if (status === 'PLAYING') {
+      engineRef.current?.togglePause();
+    }
+    setMenuOpen(false);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setSettingsOpen(false);
+    if (engineRef.current?.getStatus() === 'PAUSED') {
+      setMenuOpen(true);
+    }
+  }, []);
+
+  const handleSelectMapMode = useCallback((mode: MapMode) => {
+    saveMapMode(mode);
+    mapModeRef.current = mode;
+    setMapMode(mode);
+    if (mode === 'COMPACT') {
+      setCustomizingLayout(false);
+    }
+    engineRef.current?.setMapMode(mode);
+  }, []);
+
+  const handleSettingsScaleChange = useCallback((scale: number) => {
+    setControlLayout((prev) => {
+      const next = { ...prev, scale };
+      saveControlLayout(next);
+      setDraftLayout(next);
+      return next;
+    });
+  }, []);
+
+  const handleSettingsOpacityChange = useCallback((opacity: number) => {
+    setControlLayout((prev) => {
+      const next = { ...prev, opacity };
+      saveControlLayout(next);
+      setDraftLayout(next);
+      return next;
+    });
+  }, []);
+
   const handleOpenControlSettings = useCallback(() => {
     const status = engineRef.current?.getStatus();
     if (status === 'PLAYING') {
       engineRef.current?.togglePause();
     }
+    setSettingsOpen(false);
     setMenuOpen(false);
     setDraftLayout(controlLayout);
     setActiveDragId(null);
@@ -209,48 +276,84 @@ export default function App() {
     []
   );
 
-  // Resize canvas to match 100vw x 100vh container dynamically
+  const showGameplayHudAndControls =
+    hud.status === 'PLAYING' ||
+    hud.status === 'PAUSED' ||
+    hud.status === 'STAGE_INTRO' ||
+    hud.status === 'STAGE_CLEAR';
+
+  // Resize canvas dynamically for either WIDE full-bleed or COMPACT 15:13 center frame
   useEffect(() => {
+    mapModeRef.current = mapMode;
     const syncCanvasSize = () => {
       const container = containerRef.current;
       const canvas = canvasRef.current;
       if (!container || !canvas) return;
       const rect = container.getBoundingClientRect();
-      const w = Math.max(240, Math.round(rect.width));
-      const h = Math.max(180, Math.round(rect.height));
-      viewSizeRef.current = { w, h };
+      const vw = Math.max(240, Math.round(rect.width));
+      const vh = Math.max(180, Math.round(rect.height));
       setViewSize((prev) =>
-        prev.w === w && prev.h === h ? prev : { w, h }
+        prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }
       );
 
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.round(w * dpr);
-      const targetH = Math.round(h * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      if (mapModeRef.current === 'COMPACT') {
+        const host = canvasHostRef.current ?? container;
+        const hostRect = host.getBoundingClientRect();
+        const ratio = COMPACT_GRID_COLS / GRID_ROWS;
+        let boxW = Math.max(120, hostRect.width);
+        let boxH = boxW / ratio;
+        if (boxH > hostRect.height) {
+          boxH = Math.max(100, hostRect.height);
+          boxW = boxH * ratio;
+        }
+        const cw = Math.max(120, Math.floor(boxW));
+        const ch = Math.max(100, Math.floor(boxH));
+        setCompactCanvasBox((prev) =>
+          prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }
+        );
+        viewSizeRef.current = { w: cw, h: ch };
+        const targetW = Math.round(cw * dpr);
+        const targetH = Math.round(ch * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+      } else {
+        viewSizeRef.current = { w: vw, h: vh };
+        const targetW = Math.round(vw * dpr);
+        const targetH = Math.round(vh * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
       }
     };
 
     syncCanvasSize();
+    const rafSync = requestAnimationFrame(syncCanvasSize);
     const ro = new ResizeObserver(syncCanvasSize);
     if (containerRef.current) {
       ro.observe(containerRef.current);
     }
+    if (canvasHostRef.current) {
+      ro.observe(canvasHostRef.current);
+    }
     window.addEventListener('resize', syncCanvasSize);
     window.addEventListener('orientationchange', syncCanvasSize);
     return () => {
+      cancelAnimationFrame(rafSync);
       ro.disconnect();
       window.removeEventListener('resize', syncCanvasSize);
       window.removeEventListener('orientationchange', syncCanvasSize);
     };
-  }, []);
+  }, [mapMode, showGameplayHudAndControls]);
 
   // Initialize game engine & 60fps loop once
   useEffect(() => {
     const engine = new BombermanEngine((snapshot) => {
       setHud(snapshot);
-    });
+    }, mapModeRef.current);
     engineRef.current = engine;
 
     let rafId = 0;
@@ -316,6 +419,10 @@ export default function App() {
       const status = engineRef.current?.getStatus();
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (settingsOpen) {
+          handleCloseSettings();
+          return;
+        }
         if (customizingLayout) {
           handleCancelControlSettings();
           return;
@@ -332,7 +439,7 @@ export default function App() {
         return;
       }
 
-      if (customizingLayout) return;
+      if (customizingLayout || settingsOpen) return;
 
       if (status === 'TITLE' || status === 'GAME_OVER') {
         if (!menuOpen && (e.code === 'Enter' || e.code === 'Space')) {
@@ -394,13 +501,13 @@ export default function App() {
       window.removeEventListener('blur', clearInputs);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [menuOpen, customizingLayout, handleCancelControlSettings]);
-
-  const showGameplayHudAndControls =
-    hud.status === 'PLAYING' ||
-    hud.status === 'PAUSED' ||
-    hud.status === 'STAGE_INTRO' ||
-    hud.status === 'STAGE_CLEAR';
+  }, [
+    menuOpen,
+    settingsOpen,
+    customizingLayout,
+    handleCancelControlSettings,
+    handleCloseSettings,
+  ]);
 
   const activeLayout = customizingLayout ? draftLayout : controlLayout;
   const draggingLabel =
@@ -412,183 +519,362 @@ export default function App() {
           ? 'Nút Kích nổ'
           : null;
 
+  const isCompactMode = mapMode === 'COMPACT';
+  const isCompactLandscape = viewSize.w >= viewSize.h;
+  const compactScale = isCompactLandscape
+    ? Math.min(controlLayout.scale, viewSize.w < 740 ? 0.85 : 1.05)
+    : Math.min(controlLayout.scale, viewSize.w < 380 ? 0.85 : 1.0);
+  const scaledDpadSize = Math.round(DPAD_BASE_SIZE * compactScale);
+  const scaledBombSize = Math.round(BOMB_BASE_SIZE * compactScale);
+  const scaledDetonateSize = Math.round(DETONATE_BASE_SIZE * compactScale);
+
+  const hudContent = (
+    <>
+      {/* Left: TIME, SCORE, LEFT */}
+      <div className="flex items-center gap-3 sm:gap-5 text-xs font-mono-arcade tabular-nums">
+        <div className="flex items-center gap-1">
+          <span className="font-arcade text-[10px] tracking-wider text-slate-300">
+            TIME
+          </span>
+          <span
+            className={`font-bold ${
+              hud.pontanActive || hud.timeLeft <= 45
+                ? 'text-rose-400 animate-pulse'
+                : 'text-white'
+            }`}
+          >
+            {String(hud.timeLeft).padStart(3, '0')}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <span className="font-arcade text-[10px] tracking-wider text-slate-300">
+            SCORE
+          </span>
+          <span className="font-bold text-amber-300">
+            {String(hud.score).padStart(6, '0')}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400" />
+          <span className="font-arcade text-[10px] text-slate-300 hidden sm:inline">
+            LEFT
+          </span>
+          <span className="font-bold text-white">{hud.lives}</span>
+        </div>
+      </div>
+
+      {/* Right: Stage / Monsters + Owned Power-up Icons */}
+      <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-mono-arcade tabular-nums">
+        {hud.isBonusStage ? (
+          <span className="font-arcade font-bold text-amber-300 tracking-wider">
+            BONUS
+          </span>
+        ) : (
+          <span className="font-arcade font-bold text-emerald-300 tracking-wider">
+            MÀN {hud.stage}
+          </span>
+        )}
+
+        {!hud.isBonusStage && (
+          <span
+            className={`hidden xs:inline font-bold ${
+              hud.doorUnlocked ? 'text-emerald-400' : 'text-rose-300'
+            }`}
+          >
+            {hud.doorUnlocked ? 'CỬA MỞ' : `QUÁI ${hud.enemiesRemaining}`}
+          </span>
+        )}
+
+        <div className="flex items-center gap-1.5 border-l border-white/15 pl-2">
+          <span
+            className="flex items-center gap-0.5 text-sky-300"
+            title="Số bom"
+          >
+            <span className="inline-block w-2.5 h-2.5 rounded-full bg-slate-200 border border-slate-900" />
+            <span>{hud.isBonusStage ? '∞' : hud.maxBombs}</span>
+          </span>
+
+          <span
+            className="flex items-center gap-0.5 text-orange-400"
+            title="Độ dài tia lửa"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>{hud.fireRange}</span>
+          </span>
+
+          {hud.speedLevel > 1 && (
+            <span
+              className="flex items-center gap-0.5 text-cyan-300"
+              title="Tốc độ"
+            >
+              <Footprints className="w-3.5 h-3.5" />
+              <span>{hud.speedLevel}</span>
+            </span>
+          )}
+
+          {hud.hasRemote && (
+            <span title="Kích nổ từ xa" className="text-sky-400">
+              <Zap className="w-3.5 h-3.5 fill-sky-400" />
+            </span>
+          )}
+
+          {hud.hasWallPass && (
+            <span
+              title="Đi xuyên gạch"
+              className="px-1 rounded bg-purple-500/35 text-purple-200 font-arcade text-[9px] font-bold"
+            >
+              GẠCH
+            </span>
+          )}
+
+          {hud.hasBombPass && (
+            <span
+              title="Đi xuyên bom"
+              className="px-1 rounded bg-cyan-500/35 text-cyan-200 font-arcade text-[9px] font-bold"
+            >
+              BOM
+            </span>
+          )}
+
+          {hud.hasFlamePass && (
+            <span title="Miễn nhiễm lửa" className="text-blue-400">
+              <Shield className="w-3.5 h-3.5 fill-blue-400/40" />
+            </span>
+          )}
+
+          {hud.mysteryTime > 0 && (
+            <span className="flex items-center gap-0.5 text-pink-300 font-bold animate-pulse">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{hud.mysteryTime}s</span>
+            </span>
+          )}
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <div
       ref={containerRef}
-      className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-[#0E4A1B] text-white select-none"
+      className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-[#0A160D] text-white select-none flex flex-col"
     >
-      {/* 100% Fullscreen HTML5 Canvas */}
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 block h-full w-full pixelated"
-      />
+      {isCompactMode ? (
+        <>
+          {/* COMPACT MODE: Slim Top HUD above playfield */}
+          {showGameplayHudAndControls && (
+            <header
+              aria-label="Thông số màn chơi"
+              className="relative z-10 h-8 shrink-0 bg-black/85 border-b border-white/15 px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
+            >
+              {hudContent}
+            </header>
+          )}
 
-      {/* SLIM TOP HUD BAR (TIME, SCORE, LEFT + Owned Power-ups) */}
-      {showGameplayHudAndControls && !customizingLayout && (
-        <header
-          aria-label="Thông số màn chơi"
-          className="absolute top-0 inset-x-0 z-10 h-8 bg-black/75 border-b border-white/15 px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
-        >
-          {/* Left: TIME, SCORE, LEFT */}
-          <div className="flex items-center gap-3 sm:gap-5 text-xs font-mono-arcade">
-            <div className="flex items-center gap-1">
-              <span className="font-arcade text-[10px] tracking-wider text-slate-300">
-                TIME
-              </span>
-              <span
-                className={`font-bold ${
-                  hud.pontanActive || hud.timeLeft <= 45
-                    ? 'text-rose-400 animate-pulse'
-                    : 'text-white'
-                }`}
-              >
-                {String(hud.timeLeft).padStart(3, '0')}
-              </span>
-            </div>
+          {/* COMPACT PLAYFIELD + OUTSIDE CONTROLS */}
+          {showGameplayHudAndControls ? (
+            isCompactLandscape ? (
+              <main className="flex-1 min-h-0 w-full flex flex-row items-stretch justify-between gap-2 px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+                {/* Left Wing Outside Map: MENU top + Detonate & Bomb bottom */}
+                <div className="shrink-0 flex flex-col items-center justify-between py-1 px-1">
+                  <CornerMenuButton onMenuPress={handleOpenMenu} solid />
 
-            <div className="flex items-center gap-1">
-              <span className="font-arcade text-[10px] tracking-wider text-slate-300">
-                SCORE
-              </span>
-              <span className="font-bold text-amber-300">
-                {String(hud.score).padStart(6, '0')}
-              </span>
-            </div>
+                  <div className="flex flex-col items-center gap-2">
+                    <div
+                      className="relative flex items-center justify-center shrink-0"
+                      style={{
+                        width: scaledDetonateSize,
+                        height: scaledDetonateSize,
+                      }}
+                    >
+                      <div style={{ transform: `scale(${compactScale})` }}>
+                        <DetonateButton
+                          onDetonatePress={handleTouchDetonate}
+                          hasRemote={hud.hasRemote}
+                          activeBombs={hud.activeBombs}
+                        />
+                      </div>
+                    </div>
 
-            <div className="flex items-center gap-1">
-              <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400" />
-              <span className="font-arcade text-[10px] text-slate-300 hidden sm:inline">
-                LEFT
-              </span>
-              <span className="font-bold text-white">{hud.lives}</span>
-            </div>
-          </div>
+                    <div
+                      className="relative flex items-center justify-center shrink-0"
+                      style={{ width: scaledBombSize, height: scaledBombSize }}
+                    >
+                      <div style={{ transform: `scale(${compactScale})` }}>
+                        <BombButton onBombPress={handleTouchBomb} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-          {/* Right: Stage / Monsters + Owned Power-up Icons */}
-          <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-mono-arcade">
-            {/* Stage / Bonus indicator */}
-            {hud.isBonusStage ? (
-              <span className="font-arcade font-bold text-amber-300 tracking-wider">
-                BONUS
-              </span>
+                {/* Center Full 15x13 Map (100% visible, zero scroll) */}
+                <div
+                  ref={canvasHostRef}
+                  className="flex-1 min-w-0 min-h-0 flex items-center justify-center"
+                >
+                  <div
+                    className="relative rounded-md border-2 border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
+                    style={{
+                      width: compactCanvasBox.w,
+                      height: compactCanvasBox.h,
+                    }}
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      className="block w-full h-full pixelated"
+                    />
+                  </div>
+                </div>
+
+                {/* Right Wing Outside Map: D-Pad */}
+                <div className="shrink-0 flex flex-col items-center justify-end py-1 px-1">
+                  <div
+                    className="relative flex items-center justify-center shrink-0"
+                    style={{ width: scaledDpadSize, height: scaledDpadSize }}
+                  >
+                    <div style={{ transform: `scale(${compactScale})` }}>
+                      <DPadControl onDirectionChange={handleTouchDirection} />
+                    </div>
+                  </div>
+                </div>
+              </main>
             ) : (
-              <span className="font-arcade font-bold text-emerald-300 tracking-wider">
-                MÀN {hud.stage}
-              </span>
-            )}
+              /* Portrait Compact Layout: Top Menu, Center Full 15x13 Map, Bottom Outside Deck */
+              <main className="flex-1 min-h-0 w-full flex flex-col items-stretch justify-between gap-2 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <div className="shrink-0 flex items-center justify-between px-1">
+                  <CornerMenuButton onMenuPress={handleOpenMenu} solid />
+                  <span className="font-arcade text-[10px] tracking-wider text-emerald-300/80">
+                    BẢN ĐỒ GỌN 15×13
+                  </span>
+                </div>
 
-            {/* Enemies remaining or Door open */}
-            {!hud.isBonusStage && (
-              <span
-                className={`hidden xs:inline font-bold ${
-                  hud.doorUnlocked ? 'text-emerald-400' : 'text-rose-300'
-                }`}
-              >
-                {hud.doorUnlocked ? 'CỬA MỞ' : `QUÁI ${hud.enemiesRemaining}`}
-              </span>
-            )}
-
-            {/* Owned Power-up Icons */}
-            <div className="flex items-center gap-1.5 border-l border-white/15 pl-2">
-              <span
-                className="flex items-center gap-0.5 text-sky-300"
-                title="Số bom"
-              >
-                <span className="inline-block w-2.5 h-2.5 rounded-full bg-slate-200 border border-slate-900" />
-                <span>{hud.isBonusStage ? '∞' : hud.maxBombs}</span>
-              </span>
-
-              <span
-                className="flex items-center gap-0.5 text-orange-400"
-                title="Độ dài tia lửa"
-              >
-                <Flame className="w-3.5 h-3.5" />
-                <span>{hud.fireRange}</span>
-              </span>
-
-              {hud.speedLevel > 1 && (
-                <span
-                  className="flex items-center gap-0.5 text-cyan-300"
-                  title="Tốc độ"
+                <div
+                  ref={canvasHostRef}
+                  className="flex-1 min-w-0 min-h-0 flex items-center justify-center"
                 >
-                  <Footprints className="w-3.5 h-3.5" />
-                  <span>{hud.speedLevel}</span>
-                </span>
-              )}
+                  <div
+                    className="relative rounded-md border-2 border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
+                    style={{
+                      width: compactCanvasBox.w,
+                      height: compactCanvasBox.h,
+                    }}
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      className="block w-full h-full pixelated"
+                    />
+                  </div>
+                </div>
 
-              {hud.hasRemote && (
-                <span title="Kích nổ từ xa" className="text-sky-400">
-                  <Zap className="w-3.5 h-3.5 fill-sky-400" />
-                </span>
-              )}
+                <div className="shrink-0 flex items-end justify-between gap-2 px-1">
+                  <div className="flex items-end gap-2.5">
+                    <div
+                      className="relative flex items-center justify-center shrink-0"
+                      style={{ width: scaledBombSize, height: scaledBombSize }}
+                    >
+                      <div style={{ transform: `scale(${compactScale})` }}>
+                        <BombButton onBombPress={handleTouchBomb} />
+                      </div>
+                    </div>
+                    <div
+                      className="relative flex items-center justify-center shrink-0"
+                      style={{
+                        width: scaledDetonateSize,
+                        height: scaledDetonateSize,
+                      }}
+                    >
+                      <div style={{ transform: `scale(${compactScale})` }}>
+                        <DetonateButton
+                          onDetonatePress={handleTouchDetonate}
+                          hasRemote={hud.hasRemote}
+                          activeBombs={hud.activeBombs}
+                        />
+                      </div>
+                    </div>
+                  </div>
 
-              {hud.hasWallPass && (
-                <span
-                  title="Đi xuyên gạch"
-                  className="px-1 rounded bg-purple-500/35 text-purple-200 font-arcade text-[9px] font-bold"
-                >
-                  GẠCH
-                </span>
-              )}
-
-              {hud.hasBombPass && (
-                <span
-                  title="Đi xuyên bom"
-                  className="px-1 rounded bg-cyan-500/35 text-cyan-200 font-arcade text-[9px] font-bold"
-                >
-                  BOM
-                </span>
-              )}
-
-              {hud.hasFlamePass && (
-                <span title="Miễn nhiễm lửa" className="text-blue-400">
-                  <Shield className="w-3.5 h-3.5 fill-blue-400/40" />
-                </span>
-              )}
-
-              {hud.mysteryTime > 0 && (
-                <span className="flex items-center gap-0.5 text-pink-300 font-bold animate-pulse">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{hud.mysteryTime}s</span>
-                </span>
-              )}
+                  <div
+                    className="relative flex items-center justify-center shrink-0"
+                    style={{ width: scaledDpadSize, height: scaledDpadSize }}
+                  >
+                    <div style={{ transform: `scale(${compactScale})` }}>
+                      <DPadControl onDirectionChange={handleTouchDirection} />
+                    </div>
+                  </div>
+                </div>
+              </main>
+            )
+          ) : (
+            /* TITLE / GAME_OVER background canvas in COMPACT mode */
+            <div
+              ref={canvasHostRef}
+              className="flex-1 min-w-0 min-h-0 flex items-center justify-center p-2"
+            >
+              <div
+                className="relative rounded-md border border-white/15 overflow-hidden bg-[#146625]"
+                style={{
+                  width: compactCanvasBox.w,
+                  height: compactCanvasBox.h,
+                }}
+              >
+                <canvas
+                  ref={canvasRef}
+                  className="block w-full h-full pixelated"
+                />
+              </div>
             </div>
-          </div>
-        </header>
-      )}
-
-      {/* LAYOUT EDIT MODE SCRIM & GUIDE */}
-      {customizingLayout && (
-        <>
-          <div className="absolute inset-0 z-15 bg-black/45 pointer-events-none" />
-          <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/15 z-15 pointer-events-none" />
-          <div className="absolute inset-x-0 top-1/2 h-px border-t border-dashed border-white/15 z-15 pointer-events-none" />
-          <ControlLayoutToolbar
-            draft={draftLayout}
-            draggingLabel={draggingLabel}
-            onChangeScale={(scale) =>
-              setDraftLayout((prev) => ({ ...prev, scale }))
-            }
-            onChangeOpacity={(opacity) =>
-              setDraftLayout((prev) => ({ ...prev, opacity }))
-            }
-            onReset={handleResetControlSettings}
-            onCancel={handleCancelControlSettings}
-            onSave={handleSaveControlSettings}
-          />
+          )}
         </>
-      )}
-
-      {/* OVERLAID TOUCH CONTROLS (Customizable via drag-and-drop) */}
-      {(showGameplayHudAndControls || customizingLayout) && (
+      ) : (
         <>
-          {/* Compact MENU button at top-left corner */}
-          <div className="absolute top-10 left-[max(0.75rem,env(safe-area-inset-left))] z-20">
-            <CornerMenuButton
-              onMenuPress={handleOpenMenu}
-              dimmed={customizingLayout}
-            />
-          </div>
+          {/* WIDE MODE: 100% Fullscreen HTML5 Canvas */}
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 block h-full w-full pixelated"
+          />
+
+          {/* SLIM TOP HUD BAR OVERLAID */}
+          {showGameplayHudAndControls && !customizingLayout && (
+            <header
+              aria-label="Thông số màn chơi"
+              className="absolute top-0 inset-x-0 z-10 h-8 bg-black/75 border-b border-white/15 px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
+            >
+              {hudContent}
+            </header>
+          )}
+          {/* LAYOUT EDIT MODE SCRIM & GUIDE */}
+          {customizingLayout && (
+            <>
+              <div className="absolute inset-0 z-15 bg-black/45 pointer-events-none" />
+              <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/15 z-15 pointer-events-none" />
+              <div className="absolute inset-x-0 top-1/2 h-px border-t border-dashed border-white/15 z-15 pointer-events-none" />
+              <ControlLayoutToolbar
+                draft={draftLayout}
+                draggingLabel={draggingLabel}
+                onChangeScale={(scale) =>
+                  setDraftLayout((prev) => ({ ...prev, scale }))
+                }
+                onChangeOpacity={(opacity) =>
+                  setDraftLayout((prev) => ({ ...prev, opacity }))
+                }
+                onReset={handleResetControlSettings}
+                onCancel={handleCancelControlSettings}
+                onSave={handleSaveControlSettings}
+              />
+            </>
+          )}
+
+          {/* OVERLAID TOUCH CONTROLS (WIDE mode, customizable via drag-and-drop) */}
+          {(showGameplayHudAndControls || customizingLayout) && (
+            <>
+              {/* Compact MENU button at top-left corner */}
+              <div className="absolute top-10 left-[max(0.75rem,env(safe-area-inset-left))] z-20">
+                <CornerMenuButton
+                  onMenuPress={handleOpenMenu}
+                  dimmed={customizingLayout}
+                />
+              </div>
 
           {/* Draggable ĐẶT BOM */}
           <DraggableControlWrapper
@@ -677,11 +963,16 @@ export default function App() {
               disabled={customizingLayout}
             />
           </DraggableControlWrapper>
+            </>
+          )}
         </>
       )}
 
       {/* TITLE SCREEN OVERLAY */}
-      {hud.status === 'TITLE' && !menuOpen && !customizingLayout && (
+      {hud.status === 'TITLE' &&
+        !menuOpen &&
+        !customizingLayout &&
+        !settingsOpen && (
         <div className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-black/65 p-4">
           <div className="w-full max-w-md text-center flex flex-col items-center">
             <svg
@@ -709,7 +1000,9 @@ export default function App() {
               BOMBERMAN 1985
             </h1>
             <p className="mt-1.5 max-w-sm text-xs sm:text-sm text-slate-200 leading-relaxed">
-              Phiên bản NES 31×13 cuộn ngang chuẩn gốc · 8 vật phẩm · Quái vật &amp; Màn Thưởng mỗi 5 màn.
+              {isCompactMode
+                ? 'Chế độ Bản đồ Gọn 15×13 · Hiển thị trọn bản đồ · Nút bấm nằm ngoài khung game.'
+                : 'Phiên bản NES 31×13 cuộn ngang chuẩn gốc · 8 vật phẩm · Quái vật & Màn Thưởng mỗi 5 màn.'}
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
@@ -743,11 +1036,11 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleOpenControlSettings}
+                onClick={handleOpenSettings}
                 className="flex items-center gap-2 rounded-lg bg-[#1C2820] hover:bg-[#25352A] border border-white/20 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <SlidersHorizontal className="w-4 h-4 text-amber-300" />
-                Cài đặt phím
+                Cài đặt
               </button>
             </div>
 
@@ -801,7 +1094,7 @@ export default function App() {
 
             <p className="mt-1.5 font-mono-arcade text-xs text-slate-300">
               {hud.isBonusStage ? 'Bonus' : `Màn ${hud.stage}`} · Điểm {hud.score} · Mạng{' '}
-              {hud.lives} · Quái {hud.enemiesRemaining}
+              {hud.lives} · {isCompactMode ? 'Gọn 15×13' : 'Rộng 31×13'}
             </p>
 
             <div className="mt-4 flex flex-col gap-2">
@@ -834,11 +1127,11 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleOpenControlSettings}
+                onClick={handleOpenSettings}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-2.5 text-sm font-semibold text-amber-200 transition-colors cursor-pointer"
               >
                 <SlidersHorizontal className="w-4 h-4 text-amber-300" />
-                <span>Cài đặt phím bấm (Kéo thả)</span>
+                <span>Cài đặt (Bản đồ &amp; Phím)</span>
               </button>
 
               {hud.status !== 'TITLE' && (
@@ -942,6 +1235,17 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <SettingsModal
+        open={settingsOpen}
+        mapMode={mapMode}
+        controlLayout={controlLayout}
+        onSelectMapMode={handleSelectMapMode}
+        onChangeScale={handleSettingsScaleChange}
+        onChangeOpacity={handleSettingsOpacityChange}
+        onOpenDragEditor={handleOpenControlSettings}
+        onClose={handleCloseSettings}
+      />
 
       <ApkInstallModal
         open={showInstallModal}

@@ -578,11 +578,13 @@ export const ControlLayoutToolbar: React.FC<ControlLayoutToolbarProps> = ({
 interface CornerMenuButtonProps {
   onMenuPress: () => void;
   dimmed?: boolean;
+  solid?: boolean;
 }
 
 export const CornerMenuButton: React.FC<CornerMenuButtonProps> = ({
   onMenuPress,
   dimmed = false,
+  solid = false,
 }) => {
   return (
     <button
@@ -593,7 +595,9 @@ export const CornerMenuButton: React.FC<CornerMenuButtonProps> = ({
       className={`flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-[#121C16]/90 px-3 py-1.5 min-h-[38px] text-xs font-bold tracking-wider text-slate-100 shadow-md transition-all select-none ${
         dimmed
           ? 'opacity-40 border-dashed cursor-default'
-          : 'opacity-70 hover:opacity-100 active:opacity-100 active:translate-y-0.5 cursor-pointer'
+          : solid
+            ? 'opacity-100 hover:bg-[#1B2A21] active:translate-y-0.5 cursor-pointer'
+            : 'opacity-70 hover:opacity-100 active:opacity-100 active:translate-y-0.5 cursor-pointer'
       }`}
     >
       <Menu className="w-4 h-4 text-amber-300" />

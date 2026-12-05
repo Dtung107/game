@@ -12,8 +12,6 @@ import {
   RevealedItem,
   TILE_SIZE,
   TileType,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
 } from './types';
 
 function px(
@@ -33,9 +31,11 @@ export function drawGrassBackground(
   minCol: number,
   maxCol: number,
   minRow: number,
-  maxRow: number
+  maxRow: number,
+  worldW: number,
+  worldH: number
 ): void {
-  px(ctx, 0, 0, WORLD_WIDTH, WORLD_HEIGHT, '#146625');
+  px(ctx, 0, 0, worldW, worldH, '#146625');
   for (let r = minRow; r <= maxRow; r++) {
     for (let c = minCol; c <= maxCol; c++) {
       const tx = c * TILE_SIZE;
@@ -543,12 +543,22 @@ export function renderWorld(
   ctx.scale(scaleX, scaleY);
   ctx.translate(Math.round(-camX + shakeX), Math.round(-camY + shakeY));
 
+  const gridRows = grid.length || GRID_ROWS;
+  const gridCols = grid[0]?.length || GRID_COLS;
   const minCol = Math.max(0, Math.floor(camX / TILE_SIZE) - 1);
-  const maxCol = Math.min(GRID_COLS - 1, Math.ceil((camX + camW) / TILE_SIZE) + 1);
+  const maxCol = Math.min(gridCols - 1, Math.ceil((camX + camW) / TILE_SIZE) + 1);
   const minRow = Math.max(0, Math.floor(camY / TILE_SIZE) - 1);
-  const maxRow = Math.min(GRID_ROWS - 1, Math.ceil((camY + camH) / TILE_SIZE) + 1);
+  const maxRow = Math.min(gridRows - 1, Math.ceil((camY + camH) / TILE_SIZE) + 1);
 
-  drawGrassBackground(ctx, minCol, maxCol, minRow, maxRow);
+  drawGrassBackground(
+    ctx,
+    minCol,
+    maxCol,
+    minRow,
+    maxRow,
+    gridCols * TILE_SIZE,
+    gridRows * TILE_SIZE
+  );
   drawExitDoor(ctx, door, time);
 
   for (const item of revealedItems) {
