@@ -1,6 +1,6 @@
 /**
- * 8-bit Retro Chiptune & SFX Synthesizer (Web Audio API)
- * Emulates NES 2A03 channels: Square lead, Triangle bass, and Filtered Noise.
+ * 1985 NES 2A03-style 8-bit Web Audio API Synthesizer
+ * Channels: Square lead/harmony, Triangle bass, Filtered Noise percussion.
  */
 
 class RetroAudioEngine {
@@ -9,6 +9,7 @@ class RetroAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private muted: boolean = false;
   private bgmPlaying: boolean = false;
+  private hurryUp: boolean = false;
   private bgmTimer: number | null = null;
   private bgmStep: number = 0;
   private nextNoteTime: number = 0;
@@ -106,11 +107,29 @@ class RetroAudioEngine {
     osc.stop(now + duration + 0.01);
   }
 
+  public playStageStart(): void {
+    // Classic 1985 upbeat stage-intro jingle
+    const melody: [number, number][] = [
+      [523.25, 0.11],
+      [659.25, 0.11],
+      [783.99, 0.11],
+      [659.25, 0.11],
+      [783.99, 0.11],
+      [1046.5, 0.34],
+    ];
+    let t = 0;
+    for (const [freq, dur] of melody) {
+      this.playTone(freq, freq, dur * 0.88, 'square', 0.22, t);
+      this.playTone(freq / 2, freq / 2, dur * 0.88, 'triangle', 0.2, t);
+      t += dur;
+    }
+  }
+
   public playStep(alt: boolean): void {
     const perfNow = performance.now();
-    if (perfNow - this.lastStepSoundAt < 135) return;
+    if (perfNow - this.lastStepSoundAt < 120) return;
     this.lastStepSoundAt = perfNow;
-    this.playTone(alt ? 175 : 210, alt ? 115 : 135, 0.045, 'triangle', 0.14);
+    this.playTone(alt ? 175 : 210, alt ? 115 : 135, 0.04, 'triangle', 0.12);
   }
 
   public playPlaceBomb(): void {
@@ -119,54 +138,68 @@ class RetroAudioEngine {
   }
 
   public playDetonateTrigger(): void {
-    this.playTone(880, 1320, 0.06, 'square', 0.2);
+    this.playTone(880, 1380, 0.06, 'square', 0.2);
   }
 
   public playExplosion(): void {
     if (!this.ensureReady() || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
-    // 8-bit filtered noise burst
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1600, now);
-    filter.frequency.exponentialRampToValueAtTime(85, now + 0.45);
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(75, now + 0.48);
 
     const nGain = this.ctx.createGain();
     nGain.gain.setValueAtTime(0.55, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
 
     noise.connect(filter);
     filter.connect(nGain);
     nGain.connect(this.masterGain);
     noise.start(now);
-    noise.stop(now + 0.5);
+    noise.stop(now + 0.52);
 
-    // Sub punch
-    this.playTone(135, 32, 0.32, 'triangle', 0.42);
-    this.playTone(95, 28, 0.24, 'sawtooth', 0.18);
+    // Warm NES sub-bass thump
+    this.playTone(140, 32, 0.34, 'triangle', 0.45);
+    this.playTone(90, 26, 0.26, 'sawtooth', 0.16);
   }
 
   public playPowerUp(): void {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
     notes.forEach((f, i) => {
-      this.playTone(f, f, 0.075, 'square', 0.2, i * 0.055);
+      this.playTone(f, f, 0.07, 'square', 0.2, i * 0.05);
     });
   }
 
   public playEnemyKill(): void {
-    this.playTone(380, 760, 0.12, 'square', 0.2);
-    this.playTone(760, 1140, 0.1, 'square', 0.16, 0.08);
+    this.playTone(380, 760, 0.11, 'square', 0.2);
+    this.playTone(760, 1140, 0.09, 'square', 0.16, 0.07);
   }
 
   public playDoorUnlock(): void {
-    const notes = [440, 554.37, 659.25, 880];
+    const notes = [440, 554.37, 659.25, 880, 1108.73];
     notes.forEach((f, i) => {
-      this.playTone(f, f, 0.11, 'square', 0.2, i * 0.07);
+      this.playTone(f, f, 0.1, 'square', 0.2, i * 0.065);
     });
+  }
+
+  public playPontanAlarm(): void {
+    const siren: [number, number][] = [
+      [880, 0.1],
+      [659.25, 0.1],
+      [880, 0.1],
+      [659.25, 0.1],
+      [1046.5, 0.22],
+    ];
+    let t = 0;
+    for (const [f, d] of siren) {
+      this.playTone(f, f, d * 0.9, 'square', 0.24, t);
+      t += d;
+    }
   }
 
   public playStageClear(): void {
@@ -176,7 +209,8 @@ class RetroAudioEngine {
       [783.99, 0.12],
       [1046.5, 0.22],
       [783.99, 0.12],
-      [1046.5, 0.36],
+      [1046.5, 0.16],
+      [1318.5, 0.36],
     ];
     let t = 0;
     for (const [freq, dur] of seq) {
@@ -201,13 +235,30 @@ class RetroAudioEngine {
     }
   }
 
-  // Cheerful 1985-style 8-bit chiptune loop (32 eighth-note steps)
+  public playGameOver(): void {
+    const seq: [number, number][] = [
+      [392.0, 0.18],
+      [349.23, 0.18],
+      [329.63, 0.18],
+      [293.66, 0.22],
+      [261.63, 0.18],
+      [246.94, 0.18],
+      [220.0, 0.22],
+      [196.0, 0.45],
+    ];
+    let t = 0;
+    for (const [freq, dur] of seq) {
+      this.playTone(freq, freq * 0.97, dur * 0.92, 'square', 0.24, t);
+      this.playTone(freq / 2, freq / 2, dur * 0.92, 'triangle', 0.22, t);
+      t += dur;
+    }
+  }
+
   private readonly leadPattern: (number | null)[] = [
     523.25, null, 659.25, 783.99, 659.25, null, 523.25, 587.33,
     659.25, null, 783.99, 880.0, 783.99, null, 659.25, null,
     698.46, null, 880.0, 783.99, 659.25, null, 587.33, 523.25,
     587.33, 659.25, 587.33, 493.88, 523.25, null, null, null,
-    // B phrase
     783.99, null, 880.0, 987.77, 1046.5, null, 880.0, 783.99,
     698.46, null, 783.99, 880.0, 783.99, null, 659.25, null,
     587.33, null, 659.25, 698.46, 783.99, null, 659.25, 587.33,
@@ -219,25 +270,32 @@ class RetroAudioEngine {
     130.81, 196.0, 130.81, 196.0, 130.81, 196.0, 164.81, 196.0,
     174.61, 220.0, 174.61, 220.0, 130.81, 196.0, 130.81, 196.0,
     146.83, 196.0, 123.47, 196.0, 130.81, null, 130.81, null,
-    // B phrase
     196.0, 246.94, 196.0, 246.94, 130.81, 196.0, 130.81, 196.0,
     174.61, 220.0, 174.61, 220.0, 130.81, 196.0, 130.81, 196.0,
     146.83, 220.0, 146.83, 220.0, 130.81, 196.0, 130.81, 196.0,
     146.83, 196.0, 123.47, 196.0, 130.81, null, 98.0, null,
   ];
 
-  public startBgm(): void {
+  public setHurryUp(hurry: boolean): void {
+    if (this.hurryUp !== hurry) {
+      this.hurryUp = hurry;
+    }
+  }
+
+  public startBgm(hurry: boolean = false, delaySeconds: number = 0): void {
     this.unlock();
+    this.hurryUp = hurry;
     if (this.bgmPlaying) return;
     if (!this.ctx) return;
     this.bgmPlaying = true;
     this.bgmStep = 0;
-    this.nextNoteTime = this.ctx.currentTime + 0.05;
-    this.bgmTimer = window.setInterval(() => this.scheduleBgm(), 50);
+    this.nextNoteTime = this.ctx.currentTime + Math.max(0.05, delaySeconds);
+    this.bgmTimer = window.setInterval(() => this.scheduleBgm(), 40);
   }
 
   public stopBgm(): void {
     this.bgmPlaying = false;
+    this.hurryUp = false;
     if (this.bgmTimer !== null) {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
@@ -246,7 +304,9 @@ class RetroAudioEngine {
 
   private scheduleBgm(): void {
     if (!this.bgmPlaying || !this.ctx || !this.masterGain) return;
-    const stepDur = 0.165; // ~182 eighth notes/min -> energetic 1985 arcade tempo
+    const stepDur = this.hurryUp ? 0.112 : 0.165;
+    const pitchMult = this.hurryUp ? 1.05946 : 1.0; // +1 semitone urgency when hurried
+
     while (this.nextNoteTime < this.ctx.currentTime + 0.15) {
       if (!this.muted && this.ctx.state === 'running') {
         const idx = this.bgmStep % this.leadPattern.length;
@@ -255,12 +315,11 @@ class RetroAudioEngine {
         const t = this.nextNoteTime;
 
         if (lead) {
-          this.scheduleOsc(lead, stepDur * 0.78, 'square', 0.085, t);
+          this.scheduleOsc(lead * pitchMult, stepDur * 0.78, 'square', 0.08, t);
         }
         if (bass) {
-          this.scheduleOsc(bass, stepDur * 0.85, 'triangle', 0.13, t);
+          this.scheduleOsc(bass * pitchMult, stepDur * 0.85, 'triangle', 0.125, t);
         }
-        // Subtle 8-bit hi-hat tick on odd steps
         if (idx % 2 === 1 && this.noiseBuffer) {
           this.scheduleHat(t);
         }
@@ -299,7 +358,7 @@ class RetroAudioEngine {
     hp.type = 'highpass';
     hp.frequency.value = 6000;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.035, startTime);
+    gain.gain.setValueAtTime(0.032, startTime);
     gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.03);
     noise.connect(hp);
     hp.connect(gain);

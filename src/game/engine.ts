@@ -2,6 +2,7 @@ import { retroAudio } from '../audio/retroAudio';
 import { renderWorld } from './sprites';
 import {
   BOMB_FUSE_SECONDS,
+  BONUS_TIME_SECONDS,
   Bomb,
   BrickBreakAnim,
   Direction,
@@ -22,8 +23,11 @@ import {
   Player,
   PowerUpType,
   RevealedItem,
+  STAGE_TIME_SECONDS,
   TILE_SIZE,
   TileType,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
 } from './types';
 
 const HIGH_SCORE_KEY = 'bomberman85_highscore';
@@ -40,15 +44,24 @@ const ALL_DIRS: Direction[] = ['up', 'down', 'left', 'right'];
 export class BombermanEngine {
   private status: GameStatus = 'TITLE';
   private stage: number = 1;
+  private isBonusStage: boolean = false;
+  private pendingBonusStage: boolean = false;
   private score: number = 0;
   private highScore: number = 0;
-  private timeLeft: number = 200;
+  private timeLeft: number = STAGE_TIME_SECONDS;
   private stageClearBonus: number = 0;
+  private pontanActive: boolean = false;
 
   private grid: TileType[][] = [];
   private hiddenCells: Map<string, HiddenCell> = new Map();
   private revealedItems: RevealedItem[] = [];
-  private door: ExitDoor = { col: 1, row: 1, revealed: false, unlocked: false };
+  private door: ExitDoor = {
+    col: 1,
+    row: 1,
+    revealed: false,
+    unlocked: false,
+    hitImmunity: 0,
+  };
 
   private player: Player;
   private bombs: Bomb[] = [];
@@ -60,10 +73,18 @@ export class BombermanEngine {
 
   private nextEntityId: number = 1;
   private totalTime: number = 0;
+  private stageIntroTimer: number = 0;
   private hitstopTimer: number = 0;
   private shakeTimer: number = 0;
   private shakeMagnitude: number = 0;
   private stageClearDelay: number = 0;
+  private bonusWaveTimer: number = 0;
+
+  // Smooth scrolling camera (in world pixels)
+  private camX: number = 0;
+  private camY: number = 0;
+  private lastCamW: number = 528;
+  private lastCamH: number = 297;
 
   // Demo attract mode timer for Title screen
   private demoTimer: number = 0;
@@ -80,7 +101,8 @@ export class BombermanEngine {
       this.highScore = 0;
     }
     this.player = this.createFreshPlayer();
-    this.setupStage(1, true);
+    this.setupStage(1, true, false);
+    this.snapCamera();
     this.pushHud(true);
   }
 
@@ -96,6 +118,10 @@ export class BombermanEngine {
       maxBombs: 1,
       fireRange: 1,
       hasRemote: false,
+      hasWallPass: false,
+      hasBombPass: false,
+      hasFlamePass: false,
+      mysteryTimer: 0,
       lives: 3,
       alive: true,
       deathTimer: 0,
@@ -127,26 +153,43 @@ export class BombermanEngine {
     retroAudio.unlock();
     this.score = 0;
     this.stage = 1;
+    this.isBonusStage = false;
+    this.pendingBonusStage = false;
     this.player = this.createFreshPlayer();
-    this.status = 'PLAYING';
-    this.setupStage(1, false);
-    retroAudio.startBgm();
-    this.pushHud(true);
+    this.enterStageIntro(1, false);
   }
 
   public nextStage(): void {
-    this.stage += 1;
-    this.status = 'PLAYING';
-    // Keep player's Bomb Up & Fire Up upgrades across stages!
+    if (this.pendingBonusStage) {
+      this.pendingBonusStage = false;
+      this.enterStageIntro(this.stage, true);
+    } else {
+      this.stage += 1;
+      this.enterStageIntro(this.stage, false);
+    }
+  }
+
+  private enterStageIntro(stageNum: number, bonus: boolean): void {
+    this.isBonusStage = bonus;
+    this.status = 'STAGE_INTRO';
+    this.stageIntroTimer = 1.65;
+
     this.player.x = 1.5 * TILE_SIZE;
     this.player.y = 1.5 * TILE_SIZE;
     this.player.dir = 'down';
+    this.player.moving = false;
     this.player.alive = true;
     this.player.deathTimer = 0;
-    this.player.invulnTimer = 1.4;
+    this.player.invulnTimer = bonus ? BONUS_TIME_SECONDS : 1.8;
+    this.player.mysteryTimer = 0;
     this.player.passThroughBombIds.clear();
-    this.setupStage(this.stage, false);
-    retroAudio.startBgm();
+
+    this.setupStage(stageNum, false, bonus);
+    this.snapCamera();
+
+    retroAudio.stopBgm();
+    retroAudio.playStageStart();
+    retroAudio.startBgm(bonus, 1.55);
     this.pushHud(true);
   }
 
@@ -157,19 +200,31 @@ export class BombermanEngine {
       this.pushHud(true);
     } else if (this.status === 'PAUSED') {
       this.status = 'PLAYING';
-      retroAudio.startBgm();
+      const hurry =
+        this.isBonusStage || this.pontanActive || this.timeLeft <= 45;
+      retroAudio.startBgm(hurry, 0.05);
       this.pushHud(true);
     }
   }
 
   public returnToTitle(): void {
     this.status = 'TITLE';
+    this.isBonusStage = false;
+    this.pendingBonusStage = false;
     retroAudio.stopBgm();
-    this.setupStage(1, true);
+    this.setupStage(1, true, false);
+    this.snapCamera();
     this.pushHud(true);
   }
 
-  private setupStage(stageNum: number, isDemo: boolean): void {
+  private snapCamera(): void {
+    const maxCamX = Math.max(0, WORLD_WIDTH - this.lastCamW);
+    const maxCamY = Math.max(0, WORLD_HEIGHT - this.lastCamH);
+    this.camX = Math.max(0, Math.min(maxCamX, this.player.x - this.lastCamW / 2));
+    this.camY = Math.max(0, Math.min(maxCamY, this.player.y - this.lastCamH / 2));
+  }
+
+  private setupStage(stageNum: number, isDemo: boolean, bonus: boolean): void {
     this.grid = [];
     this.hiddenCells.clear();
     this.revealedItems = [];
@@ -179,31 +234,47 @@ export class BombermanEngine {
     this.brickAnims = [];
     this.particles = [];
     this.popups = [];
-    this.timeLeft = 200;
+    this.timeLeft = bonus ? BONUS_TIME_SECONDS : STAGE_TIME_SECONDS;
     this.stageClearBonus = 0;
+    this.pontanActive = false;
     this.hitstopTimer = 0;
     this.shakeTimer = 0;
+    this.bonusWaveTimer = 2.0;
 
-    // 1. Build outer walls + inner concrete pillar grid
+    // 1. Build 31x13 outer concrete walls + inner pillar grid
     for (let r = 0; r < GRID_ROWS; r++) {
       const rowArr: TileType[] = [];
       for (let c = 0; c < GRID_COLS; c++) {
-        const isBorder = r === 0 || r === GRID_ROWS - 1 || c === 0 || c === GRID_COLS - 1;
+        const isBorder =
+          r === 0 || r === GRID_ROWS - 1 || c === 0 || c === GRID_COLS - 1;
         const isPillar = r % 2 === 0 && c % 2 === 0;
         rowArr.push(isBorder || isPillar ? TileType.SOLID : TileType.EMPTY);
       }
       this.grid.push(rowArr);
     }
 
-    // 2. Place destructible soft brick blocks (never in top-left spawn safe zone)
-    const brickDensity = isDemo ? 0.36 : Math.min(0.56, 0.36 + (stageNum - 1) * 0.04);
+    if (bonus) {
+      this.door = {
+        col: 1,
+        row: 1,
+        revealed: false,
+        unlocked: false,
+        hitImmunity: 0,
+      };
+      this.spawnBonusWave(stageNum, 8);
+      this.player.x = Math.floor(GRID_COLS / 2) * TILE_SIZE + TILE_SIZE / 2;
+      this.player.y = Math.floor(GRID_ROWS / 2) * TILE_SIZE + TILE_SIZE / 2;
+      return;
+    }
+
+    // 2. Place destructible bricks (safe zone around top-left spawn)
+    const brickDensity = isDemo ? 0.34 : Math.min(0.54, 0.34 + (stageNum - 1) * 0.03);
     const brickCoords: { col: number; row: number }[] = [];
 
     for (let r = 1; r < GRID_ROWS - 1; r++) {
       for (let c = 1; c < GRID_COLS - 1; c++) {
         if (this.grid[r][c] !== TileType.EMPTY) continue;
-        // Safe spawn zone at (1,1), (1,2), (2,1)
-        if ((c === 1 && r === 1) || (c === 2 && r === 1) || (c === 1 && r === 2)) {
+        if ((c <= 2 && r === 1) || (c === 1 && r <= 2)) {
           continue;
         }
         if (Math.random() < brickDensity) {
@@ -213,10 +284,9 @@ export class BombermanEngine {
       }
     }
 
-    // Ensure enough bricks exist for hidden items + exit
-    if (brickCoords.length < 6) {
-      for (let r = 2; r < GRID_ROWS - 1 && brickCoords.length < 8; r++) {
-        for (let c = 2; c < GRID_COLS - 1 && brickCoords.length < 8; c++) {
+    if (brickCoords.length < 14) {
+      for (let r = 2; r < GRID_ROWS - 1 && brickCoords.length < 16; r++) {
+        for (let c = 3; c < GRID_COLS - 1 && brickCoords.length < 16; c++) {
           if (this.grid[r][c] === TileType.EMPTY) {
             this.grid[r][c] = TileType.BRICK;
             brickCoords.push({ col: c, row: r });
@@ -225,46 +295,70 @@ export class BombermanEngine {
       }
     }
 
-    // Shuffle bricks to place hidden Exit Door, Bomb Up, and Fire Up
+    // Shuffle bricks
     for (let i = brickCoords.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [brickCoords[i], brickCoords[j]] = [brickCoords[j], brickCoords[i]];
     }
 
-    // Exit door hidden behind one brick (preferring further from spawn)
-    const exitIdx = brickCoords.findIndex((b) => b.col + b.row >= 8);
-    const chosenExit = exitIdx >= 0 ? brickCoords.splice(exitIdx, 1)[0] : brickCoords.pop()!;
+    // Hide Exit Door behind a brick away from spawn
+    const exitIdx = brickCoords.findIndex((b) => b.col >= 10);
+    const chosenExit =
+      exitIdx >= 0 ? brickCoords.splice(exitIdx, 1)[0] : brickCoords.pop()!;
     this.door = {
       col: chosenExit.col,
       row: chosenExit.row,
       revealed: false,
       unlocked: false,
+      hitImmunity: 0,
     };
-    this.hiddenCells.set(this.cellKey(chosenExit.col, chosenExit.row), { isExit: true });
+    this.hiddenCells.set(this.cellKey(chosenExit.col, chosenExit.row), {
+      isExit: true,
+    });
 
-    // Place Bomb Up & Fire Up power-ups inside bricks
-    const bombUpCount = stageNum === 1 ? 2 : 1 + (stageNum % 2);
-    const fireUpCount = stageNum === 1 ? 2 : 1 + ((stageNum + 1) % 2);
-
+    // Place all 8 classic NES power-ups thoughtfully across stages
     const placeHiddenPowerUp = (type: PowerUpType) => {
       const b = brickCoords.pop();
       if (b) {
         this.hiddenCells.set(this.cellKey(b.col, b.row), { powerUp: type });
       }
     };
-    for (let i = 0; i < bombUpCount; i++) placeHiddenPowerUp('BOMB_UP');
-    for (let i = 0; i < fireUpCount; i++) placeHiddenPowerUp('FIRE_UP');
-    if (!isDemo && !this.player.hasRemote) {
-      placeHiddenPowerUp('REMOTE');
+
+    if (!isDemo) {
+      placeHiddenPowerUp('BOMB_UP');
+      placeHiddenPowerUp('FIRE_UP');
+      placeHiddenPowerUp('SPEED_UP');
+
+      // Ensure Remote, Wall Pass, Bomb Pass, Flame Pass, Mystery are distributed
+      const specialPool: PowerUpType[] = [];
+      if (!this.player.hasRemote) specialPool.push('REMOTE');
+      if (!this.player.hasWallPass) specialPool.push('WALL_PASS');
+      if (!this.player.hasBombPass) specialPool.push('BOMB_PASS');
+      if (!this.player.hasFlamePass) specialPool.push('FLAME_PASS');
+
+      // Rotate or offer up to 2 special abilities + Mystery per stage so all 8 appear frequently
+      const offset = (stageNum - 1) % Math.max(1, specialPool.length);
+      if (specialPool.length > 0) {
+        placeHiddenPowerUp(specialPool[offset]);
+        if (specialPool.length > 1) {
+          placeHiddenPowerUp(specialPool[(offset + 1) % specialPool.length]);
+        }
+      }
+      placeHiddenPowerUp('MYSTERY');
+
+      if (stageNum <= 2) {
+        placeHiddenPowerUp('BOMB_UP');
+        placeHiddenPowerUp('FIRE_UP');
+      }
     }
 
-    // 3. Spawn enemies on open tiles away from player spawn
+    // 3. Spawn monsters across open tiles of the 31x13 map
     const openSpots: { col: number; row: number }[] = [];
     for (let r = 1; r < GRID_ROWS - 1; r++) {
       for (let c = 1; c < GRID_COLS - 1; c++) {
         if (this.grid[r][c] === TileType.EMPTY) {
           const dist = Math.abs(c - 1) + Math.abs(r - 1);
-          if (dist >= 5) {
+          if (dist >= 6) {
             openSpots.push({ col: c, row: r });
           }
         }
@@ -276,13 +370,20 @@ export class BombermanEngine {
       [openSpots[i], openSpots[j]] = [openSpots[j], openSpots[i]];
     }
 
-    const balloomCount = isDemo ? 3 : Math.max(2, 5 - Math.floor(stageNum / 2));
-    const onionCount = isDemo ? 2 : Math.min(6, stageNum + (stageNum >= 2 ? 1 : 0));
+    const spawnList: EnemyType[] = [];
+    if (isDemo) {
+      spawnList.push('BALLOOM', 'BALLOOM', 'BALLOOM', 'ONION', 'ONION', 'BARREL', 'GHOST');
+    } else {
+      const balloomCount = Math.max(2, 5 - Math.floor(stageNum / 3));
+      const onionCount = Math.min(5, 1 + stageNum);
+      const barrelCount = stageNum >= 2 ? Math.min(4, Math.floor(stageNum / 2) + 1) : 0;
+      const ghostCount = stageNum >= 3 ? Math.min(3, Math.floor((stageNum - 1) / 2)) : 0;
 
-    const spawnList: EnemyType[] = [
-      ...Array<EnemyType>(balloomCount).fill('BALLOOM'),
-      ...Array<EnemyType>(onionCount).fill('ONION'),
-    ];
+      for (let i = 0; i < balloomCount; i++) spawnList.push('BALLOOM');
+      for (let i = 0; i < onionCount; i++) spawnList.push('ONION');
+      for (let i = 0; i < barrelCount; i++) spawnList.push('BARREL');
+      for (let i = 0; i < ghostCount; i++) spawnList.push('GHOST');
+    }
 
     for (let i = 0; i < spawnList.length && openSpots.length > 0; i++) {
       const spot = openSpots.pop()!;
@@ -292,21 +393,66 @@ export class BombermanEngine {
     this.player.x = 1.5 * TILE_SIZE;
     this.player.y = 1.5 * TILE_SIZE;
     this.player.dir = 'down';
-    this.player.invulnTimer = isDemo ? 9999 : 1.5;
+    this.player.invulnTimer = isDemo ? 9999 : 1.8;
   }
 
-  private spawnEnemy(type: EnemyType, col: number, row: number, stageNum: number): void {
+  private spawnBonusWave(stageNum: number, count: number): void {
+    const types: EnemyType[] = ['BALLOOM', 'ONION', 'BARREL', 'GHOST'];
+    const spots: { col: number; row: number }[] = [];
+    for (let r = 1; r < GRID_ROWS - 1; r++) {
+      for (let c = 1; c < GRID_COLS - 1; c++) {
+        if (this.grid[r][c] === TileType.EMPTY) {
+          const px = Math.floor(this.player.x / TILE_SIZE);
+          const py = Math.floor(this.player.y / TILE_SIZE);
+          if (Math.abs(c - px) + Math.abs(r - py) >= 4) {
+            spots.push({ col: c, row: r });
+          }
+        }
+      }
+    }
+    for (let i = 0; i < count && spots.length > 0; i++) {
+      const idx = Math.floor(Math.random() * spots.length);
+      const spot = spots.splice(idx, 1)[0];
+      const t = types[Math.floor(Math.random() * types.length)];
+      this.spawnEnemy(t, spot.col, spot.row, stageNum);
+    }
+  }
+
+  private spawnEnemy(
+    type: EnemyType,
+    col: number,
+    row: number,
+    stageNum: number
+  ): void {
     const validDirs = ALL_DIRS.filter((d) => {
       const nc = col + DIR_DELTAS[d].dc;
       const nr = row + DIR_DELTAS[d].dr;
+      if (type === 'PONTAN') return true;
+      if (type === 'GHOST') {
+        return this.grid[nr]?.[nc] !== undefined && this.grid[nr][nc] !== TileType.SOLID;
+      }
       return this.grid[nr]?.[nc] === TileType.EMPTY;
     });
-    const dir = validDirs[Math.floor(Math.random() * Math.max(1, validDirs.length))] ?? 'left';
+    const dir =
+      validDirs[Math.floor(Math.random() * Math.max(1, validDirs.length))] ??
+      'left';
 
-    const baseSpeed =
-      type === 'BALLOOM'
-        ? 56 + Math.min(20, (stageNum - 1) * 4)
-        : 80 + Math.min(34, (stageNum - 1) * 5);
+    const speedBonus = Math.min(24, (stageNum - 1) * 3);
+    let baseSpeed = 58 + speedBonus;
+    let points = 100;
+    if (type === 'ONION') {
+      baseSpeed = 84 + speedBonus;
+      points = 250;
+    } else if (type === 'BARREL') {
+      baseSpeed = 104 + speedBonus;
+      points = 400;
+    } else if (type === 'GHOST') {
+      baseSpeed = 72 + speedBonus;
+      points = 600;
+    } else if (type === 'PONTAN') {
+      baseSpeed = 142;
+      points = 1000;
+    }
 
     this.enemies.push({
       id: this.nextEntityId++,
@@ -316,11 +462,33 @@ export class BombermanEngine {
       dir,
       speed: baseSpeed,
       animTimer: Math.random() * 5,
-      chasing: false,
-      points: type === 'BALLOOM' ? 100 : 250,
+      chasing: type === 'PONTAN' || type === 'GHOST',
+      points,
       alive: true,
       deathTimer: 0,
     });
+  }
+
+  private spawnAlarmWave(count: number, preferTypes: EnemyType[]): void {
+    const spots: { col: number; row: number }[] = [];
+    const pCol = Math.floor(this.player.x / TILE_SIZE);
+    const pRow = Math.floor(this.player.y / TILE_SIZE);
+    for (let r = 1; r < GRID_ROWS - 1; r++) {
+      for (let c = 1; c < GRID_COLS - 1; c++) {
+        if (this.grid[r][c] === TileType.EMPTY) {
+          if (Math.abs(c - pCol) + Math.abs(r - pRow) >= 4) {
+            spots.push({ col: c, row: r });
+          }
+        }
+      }
+    }
+    for (let i = 0; i < count && spots.length > 0; i++) {
+      const idx = Math.floor(Math.random() * spots.length);
+      const spot = spots.splice(idx, 1)[0];
+      const t = preferTypes[i % preferTypes.length];
+      this.spawnEnemy(t, spot.col, spot.row, this.stage);
+    }
+    this.door.unlocked = false;
   }
 
   public update(rawDt: number, input: InputState): void {
@@ -336,6 +504,15 @@ export class BombermanEngine {
       return;
     }
 
+    if (this.status === 'STAGE_INTRO') {
+      this.stageIntroTimer -= dt;
+      if (this.stageIntroTimer <= 0) {
+        this.status = 'PLAYING';
+        this.pushHud(true);
+      }
+      return;
+    }
+
     if (this.status === 'STAGE_CLEAR') {
       this.updateParticlesAndPopups(dt);
       this.stageClearDelay -= dt;
@@ -345,7 +522,6 @@ export class BombermanEngine {
       return;
     }
 
-    // Active PLAYING state
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       return;
@@ -355,11 +531,34 @@ export class BombermanEngine {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
 
-    // Stage countdown timer
+    // Timers
+    if (this.door.hitImmunity > 0) {
+      this.door.hitImmunity = Math.max(0, this.door.hitImmunity - dt);
+    }
+
     if (this.player.alive) {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
-      if (this.timeLeft <= 0) {
-        this.killPlayer();
+
+      if (this.isBonusStage) {
+        this.bonusWaveTimer -= dt;
+        const aliveCount = this.enemies.filter((e) => e.alive).length;
+        if (this.bonusWaveTimer <= 0 || aliveCount < 5) {
+          this.bonusWaveTimer = 2.5;
+          if (aliveCount < 11) {
+            this.spawnBonusWave(this.stage, 4);
+          }
+        }
+        if (this.timeLeft <= 0) {
+          this.completeStage();
+          return;
+        }
+      } else {
+        if (this.timeLeft <= 45 && !this.pontanActive) {
+          retroAudio.setHurryUp(true);
+        }
+        if (this.timeLeft <= 0 && !this.pontanActive) {
+          this.triggerPontanEvent();
+        }
       }
     }
 
@@ -375,19 +574,32 @@ export class BombermanEngine {
     this.pushHud(false);
   }
 
+  private triggerPontanEvent(): void {
+    this.pontanActive = true;
+    retroAudio.setHurryUp(true);
+    retroAudio.playPontanAlarm();
+    this.spawnAlarmWave(4, ['PONTAN']);
+    this.popups.push({
+      x: this.player.x,
+      y: Math.max(24, this.player.y - 24),
+      text: 'HẾT GIỜ! PONTAN XUẤT HIỆN!',
+      color: '#FACC15',
+      life: 2.0,
+    });
+    this.pushHud(true);
+  }
+
   private updateDemoAttract(dt: number): void {
     this.demoTimer += dt;
-    // Animate enemies wandering gently on the Title background
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       enemy.animTimer += dt;
-      this.moveEnemyRandomly(enemy, dt);
+      this.moveEnemyRandomly(enemy, dt, enemy.type === 'GHOST');
     }
-    // Periodically spawn a harmless visual bomb on the demo arena
-    if (this.demoTimer > 2.8 && this.bombs.length < 2) {
+    if (this.demoTimer > 2.4 && this.bombs.length < 3) {
       this.demoTimer = 0;
-      const col = 3 + Math.floor(Math.random() * 9);
-      const row = 3 + Math.floor(Math.random() * 7);
+      const col = 3 + Math.floor(Math.random() * (GRID_COLS - 6));
+      const row = 3 + Math.floor(Math.random() * (GRID_ROWS - 6));
       if (this.grid[row]?.[col] === TileType.EMPTY) {
         this.bombs.push({
           id: this.nextEntityId++,
@@ -428,16 +640,16 @@ export class BombermanEngine {
       p.deathTimer -= dt;
       if (p.deathTimer <= 0) {
         if (p.lives > 0) {
-          // Respawn at safe corner
           p.x = 1.5 * TILE_SIZE;
           p.y = 1.5 * TILE_SIZE;
           p.dir = 'down';
           p.alive = true;
-          p.invulnTimer = 2.0;
+          p.invulnTimer = 2.2;
           p.passThroughBombIds.clear();
         } else {
           this.status = 'GAME_OVER';
           retroAudio.stopBgm();
+          retroAudio.playGameOver();
           this.saveHighScore();
           this.pushHud(true);
         }
@@ -445,17 +657,22 @@ export class BombermanEngine {
       return;
     }
 
-    if (p.invulnTimer > 0) {
+    if (p.invulnTimer > 0 && !this.isBonusStage) {
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     }
+    if (p.mysteryTimer > 0) {
+      p.mysteryTimer = Math.max(0, p.mysteryTimer - dt);
+    }
 
-    // Place bomb on edge-triggered press
     if (input.bombJustPressed) {
       this.tryPlaceBomb();
     }
 
-    // Remote detonate earliest bomb when player has Remote item
-    if (input.remoteDetonateJustPressed && p.hasRemote && this.bombs.length > 0) {
+    if (
+      input.remoteDetonateJustPressed &&
+      p.hasRemote &&
+      this.bombs.length > 0
+    ) {
       let oldestIdx = 0;
       for (let i = 1; i < this.bombs.length; i++) {
         if (this.bombs[i].timer < this.bombs[oldestIdx].timer) {
@@ -468,11 +685,9 @@ export class BombermanEngine {
       this.pushHud(true);
     }
 
-    // Determine movement vector
     let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 
-    // Classic 4-way movement with smooth axis priority
     if (dx !== 0 && dy !== 0) {
       if (p.dir === 'up' || p.dir === 'down') {
         dx = 0;
@@ -501,53 +716,59 @@ export class BombermanEngine {
       this.movePlayerWithCornerAssist(dx, dy, step);
     }
 
-    // Clean up passThroughBombIds once player steps completely off those bombs
     for (const bombId of Array.from(p.passThroughBombIds)) {
       const bomb = this.bombs.find((b) => b.id === bombId);
-      if (!bomb || !this.circleOverlapsTile(p.x, p.y, 11, bomb.col, bomb.row)) {
+      if (
+        !bomb ||
+        !this.circleOverlapsTile(p.x, p.y, 11, bomb.col, bomb.row)
+      ) {
         p.passThroughBombIds.delete(bombId);
       }
     }
   }
 
-  private movePlayerWithCornerAssist(dx: number, dy: number, step: number): void {
+  private movePlayerWithCornerAssist(
+    dx: number,
+    dy: number,
+    step: number
+  ): void {
     const p = this.player;
-    const radius = 11; // Slightly smaller than half-tile (16) for forgiving corridor feel
+    const radius = 11;
 
     const targetX = p.x + dx * step;
     const targetY = p.y + dy * step;
 
-    if (!this.collidesWithObstacles(targetX, targetY, radius, true)) {
+    if (!this.collidesWithObstacles(targetX, targetY, radius, true, false)) {
       p.x = targetX;
       p.y = targetY;
       return;
     }
 
-    // Corner sliding assist: nudge player toward open lane center
+    // Corner sliding assist
     const tileCol = Math.floor(p.x / TILE_SIZE);
     const tileRow = Math.floor(p.y / TILE_SIZE);
     const centerX = (tileCol + 0.5) * TILE_SIZE;
     const centerY = (tileRow + 0.5) * TILE_SIZE;
-    const assistThreshold = TILE_SIZE * 0.45;
+    const assistThreshold = TILE_SIZE * 0.48;
 
     if (dx !== 0) {
-      const targetCol = Math.floor((p.x + dx * (radius + 4)) / TILE_SIZE);
-      if (this.isTileWalkable(targetCol, tileRow, true)) {
+      const targetCol = Math.floor((p.x + dx * (radius + 5)) / TILE_SIZE);
+      if (this.isTileWalkable(targetCol, tileRow, true, false)) {
         const offsetY = centerY - p.y;
-        if (Math.abs(offsetY) <= assistThreshold && Math.abs(offsetY) > 0.5) {
+        if (Math.abs(offsetY) <= assistThreshold && Math.abs(offsetY) > 0.4) {
           const nudge = Math.sign(offsetY) * Math.min(step, Math.abs(offsetY));
-          if (!this.collidesWithObstacles(p.x, p.y + nudge, radius, true)) {
+          if (!this.collidesWithObstacles(p.x, p.y + nudge, radius, true, false)) {
             p.y += nudge;
           }
         }
       }
     } else if (dy !== 0) {
-      const targetRow = Math.floor((p.y + dy * (radius + 4)) / TILE_SIZE);
-      if (this.isTileWalkable(tileCol, targetRow, true)) {
+      const targetRow = Math.floor((p.y + dy * (radius + 5)) / TILE_SIZE);
+      if (this.isTileWalkable(tileCol, targetRow, true, false)) {
         const offsetX = centerX - p.x;
-        if (Math.abs(offsetX) <= assistThreshold && Math.abs(offsetX) > 0.5) {
+        if (Math.abs(offsetX) <= assistThreshold && Math.abs(offsetX) > 0.4) {
           const nudge = Math.sign(offsetX) * Math.min(step, Math.abs(offsetX));
-          if (!this.collidesWithObstacles(p.x + nudge, p.y, radius, true)) {
+          if (!this.collidesWithObstacles(p.x + nudge, p.y, radius, true, false)) {
             p.x += nudge;
           }
         }
@@ -555,7 +776,13 @@ export class BombermanEngine {
     }
   }
 
-  private circleOverlapsTile(cx: number, cy: number, r: number, col: number, row: number): boolean {
+  private circleOverlapsTile(
+    cx: number,
+    cy: number,
+    r: number,
+    col: number,
+    row: number
+  ): boolean {
     const left = col * TILE_SIZE;
     const right = left + TILE_SIZE;
     const top = row * TILE_SIZE;
@@ -567,12 +794,28 @@ export class BombermanEngine {
     return distX * distX + distY * distY < r * r;
   }
 
-  private isTileWalkable(col: number, row: number, isPlayer: boolean): boolean {
+  private isTileWalkable(
+    col: number,
+    row: number,
+    isPlayer: boolean,
+    canPassBricks: boolean
+  ): boolean {
     if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
-    if (this.grid[row][col] !== TileType.EMPTY) return false;
+    const tile = this.grid[row][col];
+    if (tile === TileType.SOLID) return false;
+    if (tile === TileType.BRICK) {
+      if (isPlayer) {
+        if (!this.player.hasWallPass) return false;
+      } else if (!canPassBricks) {
+        return false;
+      }
+    }
     for (const bomb of this.bombs) {
       if (bomb.col === col && bomb.row === row) {
-        if (isPlayer && this.player.passThroughBombIds.has(bomb.id)) {
+        if (
+          isPlayer &&
+          (this.player.hasBombPass || this.player.passThroughBombIds.has(bomb.id))
+        ) {
           continue;
         }
         return false;
@@ -585,7 +828,8 @@ export class BombermanEngine {
     cx: number,
     cy: number,
     radius: number,
-    isPlayer: boolean
+    isPlayer: boolean,
+    canPassBricks: boolean
   ): boolean {
     const minCol = Math.floor((cx - radius) / TILE_SIZE);
     const maxCol = Math.floor((cx + radius) / TILE_SIZE);
@@ -594,7 +838,7 @@ export class BombermanEngine {
 
     for (let r = minRow; r <= maxRow; r++) {
       for (let c = minCol; c <= maxCol; c++) {
-        if (!this.isTileWalkable(c, r, isPlayer)) {
+        if (!this.isTileWalkable(c, r, isPlayer, canPassBricks)) {
           if (this.circleOverlapsTile(cx, cy, radius, c, r)) {
             return true;
           }
@@ -607,7 +851,8 @@ export class BombermanEngine {
   private tryPlaceBomb(): void {
     const p = this.player;
     if (!p.alive) return;
-    if (this.bombs.length >= p.maxBombs) return;
+    const effectiveMax = this.isBonusStage ? 99 : p.maxBombs;
+    if (this.bombs.length >= effectiveMax) return;
 
     const col = Math.floor(p.x / TILE_SIZE);
     const row = Math.floor(p.y / TILE_SIZE);
@@ -642,7 +887,7 @@ export class BombermanEngine {
   private detonateBomb(bomb: Bomb): void {
     retroAudio.playExplosion();
     this.triggerShake(0.22, 4.5);
-    this.hitstopTimer = Math.max(this.hitstopTimer, 0.03);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
 
     const tiles = this.computeFlameTiles(bomb.col, bomb.row, bomb.range, true);
     this.flames.push({
@@ -651,16 +896,18 @@ export class BombermanEngine {
       tiles,
     });
 
-    // Spawn electric & fire sparks along explosion cross
     for (const ft of tiles) {
       const cx = (ft.col + 0.5) * TILE_SIZE;
       const cy = (ft.row + 0.5) * TILE_SIZE;
       this.spawnSparks(cx, cy, ft.kind === 'center' ? 8 : 4, false);
 
-      // Chain-detonate any bomb hit by this flame
       for (const other of this.bombs) {
-        if (other.col === ft.col && other.row === ft.row && other.timer > 0.04) {
-          other.timer = 0.04;
+        if (
+          other.col === ft.col &&
+          other.row === ft.row &&
+          other.timer > 0.03
+        ) {
+          other.timer = 0.03;
           this.spawnSparks(
             (other.col + 0.5) * TILE_SIZE,
             (other.row + 0.5) * TILE_SIZE,
@@ -737,7 +984,9 @@ export class BombermanEngine {
       this.hiddenCells.delete(key);
       if (hidden.isExit) {
         this.door.revealed = true;
-        this.door.unlocked = this.enemies.filter((e) => e.alive).length === 0;
+        this.door.hitImmunity = FLAME_DURATION_SECONDS + 0.25;
+        this.door.unlocked =
+          this.enemies.filter((e) => e.alive).length === 0;
       }
       if (hidden.powerUp) {
         this.revealedItems.push({
@@ -745,7 +994,7 @@ export class BombermanEngine {
           col,
           row,
           type: hidden.powerUp,
-          spawnImmunity: FLAME_DURATION_SECONDS + 0.15,
+          spawnImmunity: FLAME_DURATION_SECONDS + 0.2,
         });
       }
     }
@@ -756,25 +1005,65 @@ export class BombermanEngine {
       const f = this.flames[i];
       f.timer -= dt;
 
-      // Check damage against player, enemies, and exposed items
+      const flameImmune =
+        this.isBonusStage ||
+        this.player.hasFlamePass ||
+        this.player.mysteryTimer > 0 ||
+        this.player.invulnTimer > 0;
+
       for (const ft of f.tiles) {
-        if (this.player.alive && this.player.invulnTimer <= 0) {
-          if (this.circleOverlapsTile(this.player.x, this.player.y, 10, ft.col, ft.row)) {
+        if (this.player.alive && !flameImmune) {
+          if (
+            this.circleOverlapsTile(
+              this.player.x,
+              this.player.y,
+              10,
+              ft.col,
+              ft.row
+            )
+          ) {
             this.killPlayer();
           }
         }
 
         for (const enemy of this.enemies) {
           if (!enemy.alive) continue;
-          if (this.circleOverlapsTile(enemy.x, enemy.y, 11, ft.col, ft.row)) {
+          if (
+            this.circleOverlapsTile(enemy.x, enemy.y, 11, ft.col, ft.row)
+          ) {
             this.killEnemy(enemy);
           }
         }
 
-        // Only destroy exposed power-ups if their spawn immunity expired
+        // Classic NES rule: flame hitting revealed Exit Door spawns extra enemies!
+        if (
+          !this.isBonusStage &&
+          this.door.revealed &&
+          this.door.hitImmunity <= 0 &&
+          this.door.col === ft.col &&
+          this.door.row === ft.row
+        ) {
+          this.door.hitImmunity = 1.5;
+          retroAudio.playPontanAlarm();
+          this.spawnAlarmWave(3, ['ONION', 'BARREL', 'GHOST']);
+          this.popups.push({
+            x: (this.door.col + 0.5) * TILE_SIZE,
+            y: this.door.row * TILE_SIZE,
+            text: 'CỬA BỊ CHÁY! +QUÁI!',
+            color: '#F87171',
+            life: 1.5,
+          });
+          this.pushHud(true);
+        }
+
+        // Classic NES rule: flame hitting revealed Power-Up destroys it & spawns new enemies!
         for (let k = this.revealedItems.length - 1; k >= 0; k--) {
           const item = this.revealedItems[k];
-          if (item.spawnImmunity <= 0 && item.col === ft.col && item.row === ft.row) {
+          if (
+            item.spawnImmunity <= 0 &&
+            item.col === ft.col &&
+            item.row === ft.row
+          ) {
             this.spawnSparks(
               (item.col + 0.5) * TILE_SIZE,
               (item.row + 0.5) * TILE_SIZE,
@@ -782,6 +1071,16 @@ export class BombermanEngine {
               true
             );
             this.revealedItems.splice(k, 1);
+            retroAudio.playPontanAlarm();
+            this.spawnAlarmWave(2, ['BALLOOM', 'BARREL']);
+            this.popups.push({
+              x: (item.col + 0.5) * TILE_SIZE,
+              y: item.row * TILE_SIZE,
+              text: 'MẤT ĐỒ! +QUÁI!',
+              color: '#FB923C',
+              life: 1.4,
+            });
+            this.pushHud(true);
           }
         }
       }
@@ -796,7 +1095,7 @@ export class BombermanEngine {
     enemy.alive = false;
     enemy.deathTimer = 0.45;
     this.addScore(enemy.points);
-    this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
     retroAudio.playEnemyKill();
 
     this.popups.push({
@@ -810,7 +1109,14 @@ export class BombermanEngine {
     const shardColors =
       enemy.type === 'BALLOOM'
         ? ['#EF4444', '#FCA5A5', '#B91C1C']
-        : ['#4ADE80', '#22C55E', '#FEF08A'];
+        : enemy.type === 'BARREL'
+          ? ['#D97706', '#FDBA74', '#64748B']
+          : enemy.type === 'GHOST'
+            ? ['#A78BFA', '#DDD6FE', '#7C3AED']
+            : enemy.type === 'PONTAN'
+              ? ['#FACC15', '#FEF08A', '#EA580C']
+              : ['#4ADE80', '#22C55E', '#FEF08A'];
+
     for (let i = 0; i < 10; i++) {
       const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.4;
       const spd = 65 + Math.random() * 85;
@@ -832,19 +1138,20 @@ export class BombermanEngine {
     }
     this.spawnSparks(enemy.x, enemy.y, 6, true);
 
-    // Unlock exit door if all enemies are now defeated
-    const aliveCount = this.enemies.filter((e) => e.alive).length;
-    if (aliveCount === 0 && !this.door.unlocked) {
-      this.door.unlocked = true;
-      retroAudio.playDoorUnlock();
-      if (this.door.revealed) {
-        this.popups.push({
-          x: (this.door.col + 0.5) * TILE_SIZE,
-          y: this.door.row * TILE_SIZE,
-          text: 'CỬA MỞ!',
-          color: '#34D399',
-          life: 1.4,
-        });
+    if (!this.isBonusStage) {
+      const aliveCount = this.enemies.filter((e) => e.alive).length;
+      if (aliveCount === 0 && !this.door.unlocked) {
+        this.door.unlocked = true;
+        retroAudio.playDoorUnlock();
+        if (this.door.revealed) {
+          this.popups.push({
+            x: (this.door.col + 0.5) * TILE_SIZE,
+            y: this.door.row * TILE_SIZE,
+            text: 'CỬA MỞ!',
+            color: '#34D399',
+            life: 1.4,
+          });
+        }
       }
     }
     this.pushHud(true);
@@ -853,7 +1160,7 @@ export class BombermanEngine {
   private killPlayer(): void {
     if (!this.player.alive) return;
     this.player.alive = false;
-    this.player.deathTimer = 1.0;
+    this.player.deathTimer = 1.05;
     this.player.lives -= 1;
     this.triggerShake(0.35, 6);
     retroAudio.playDeath();
@@ -861,6 +1168,11 @@ export class BombermanEngine {
   }
 
   private updateEnemies(dt: number): void {
+    const enemyImmune =
+      this.isBonusStage ||
+      this.player.mysteryTimer > 0 ||
+      this.player.invulnTimer > 0;
+
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (!e.alive) {
@@ -873,14 +1185,17 @@ export class BombermanEngine {
 
       e.animTimer += dt;
 
-      if (e.type === 'BALLOOM') {
-        this.moveEnemyRandomly(e, dt);
+      if (e.type === 'PONTAN') {
+        this.moveEnemyPontan(e, dt);
+      } else if (e.type === 'GHOST') {
+        this.moveEnemyChaser(e, dt, true);
+      } else if (e.type === 'ONION' || e.type === 'BARREL') {
+        this.moveEnemyChaser(e, dt, false);
       } else {
-        this.moveEnemyOnion(e, dt);
+        this.moveEnemyRandomly(e, dt, false);
       }
 
-      // Check player collision
-      if (this.player.alive && this.player.invulnTimer <= 0) {
+      if (this.player.alive && !enemyImmune) {
         const dx = this.player.x - e.x;
         const dy = this.player.y - e.y;
         if (dx * dx + dy * dy < 19 * 19) {
@@ -890,7 +1205,28 @@ export class BombermanEngine {
     }
   }
 
-  private moveEnemyRandomly(e: Enemy, dt: number): void {
+  private moveEnemyPontan(e: Enemy, dt: number): void {
+    // Flies smoothly straight toward player, ignoring all inner walls/bricks
+    const dx = this.player.x - e.x;
+    const dy = this.player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const step = e.speed * dt;
+    e.x += (dx / dist) * step;
+    e.y += (dy / dist) * step;
+    e.x = Math.max(1.2 * TILE_SIZE, Math.min(WORLD_WIDTH - 1.2 * TILE_SIZE, e.x));
+    e.y = Math.max(1.2 * TILE_SIZE, Math.min(WORLD_HEIGHT - 1.2 * TILE_SIZE, e.y));
+    if (Math.abs(dx) > Math.abs(dy)) {
+      e.dir = dx < 0 ? 'left' : 'right';
+    } else {
+      e.dir = dy < 0 ? 'up' : 'down';
+    }
+  }
+
+  private moveEnemyRandomly(
+    e: Enemy,
+    dt: number,
+    canPassBricks: boolean
+  ): void {
     const step = e.speed * dt;
     const col = Math.floor(e.x / TILE_SIZE);
     const row = Math.floor(e.y / TILE_SIZE);
@@ -901,8 +1237,16 @@ export class BombermanEngine {
     const nextX = e.x + delta.dc * step;
     const nextY = e.y + delta.dr * step;
 
-    const blocked = this.collidesWithObstacles(nextX, nextY, 12, false);
-    const nearCenter = Math.abs(e.x - centerX) <= step + 1 && Math.abs(e.y - centerY) <= step + 1;
+    const blocked = this.collidesWithObstacles(
+      nextX,
+      nextY,
+      12,
+      false,
+      canPassBricks
+    );
+    const nearCenter =
+      Math.abs(e.x - centerX) <= step + 1 &&
+      Math.abs(e.y - centerY) <= step + 1;
 
     if (blocked || (nearCenter && Math.random() < 0.25)) {
       if (nearCenter) {
@@ -910,7 +1254,12 @@ export class BombermanEngine {
         e.y = centerY;
       }
       const openDirs = ALL_DIRS.filter((d) =>
-        this.isTileWalkable(col + DIR_DELTAS[d].dc, row + DIR_DELTAS[d].dr, false)
+        this.isTileWalkable(
+          col + DIR_DELTAS[d].dc,
+          row + DIR_DELTAS[d].dr,
+          false,
+          canPassBricks
+        )
       );
       if (openDirs.length > 0) {
         const opposite: Record<Direction, Direction> = {
@@ -926,13 +1275,16 @@ export class BombermanEngine {
     } else {
       e.x = nextX;
       e.y = nextY;
-      // Keep aligned to corridor axis
       if (delta.dc !== 0) e.y += (centerY - e.y) * Math.min(1, dt * 10);
       if (delta.dr !== 0) e.x += (centerX - e.x) * Math.min(1, dt * 10);
     }
   }
 
-  private moveEnemyOnion(e: Enemy, dt: number): void {
+  private moveEnemyChaser(
+    e: Enemy,
+    dt: number,
+    canPassBricks: boolean
+  ): void {
     const step = e.speed * dt;
     const col = Math.floor(e.x / TILE_SIZE);
     const row = Math.floor(e.y / TILE_SIZE);
@@ -942,13 +1294,16 @@ export class BombermanEngine {
     const pCol = Math.floor(this.player.x / TILE_SIZE);
     const pRow = Math.floor(this.player.y / TILE_SIZE);
 
-    const nearCenter = Math.abs(e.x - centerX) <= step + 1.5 && Math.abs(e.y - centerY) <= step + 1.5;
+    const nearCenter =
+      Math.abs(e.x - centerX) <= step + 1.5 &&
+      Math.abs(e.y - centerY) <= step + 1.5;
     const delta = DIR_DELTAS[e.dir];
     const blocked = this.collidesWithObstacles(
       e.x + delta.dc * step,
       e.y + delta.dr * step,
       12,
-      false
+      false,
+      canPassBricks
     );
 
     if (nearCenter || blocked) {
@@ -956,25 +1311,36 @@ export class BombermanEngine {
         e.x = centerX;
         e.y = centerY;
       }
-      const chaseDir = this.findBfsDirection(col, row, pCol, pRow);
+      const chaseDir = this.findBfsDirection(
+        col,
+        row,
+        pCol,
+        pRow,
+        canPassBricks
+      );
       if (chaseDir) {
         e.dir = chaseDir;
         e.chasing = true;
       } else {
         e.chasing = false;
-        // Fallback: choose open tile minimizing Manhattan distance to player
         const openDirs = ALL_DIRS.filter((d) =>
-          this.isTileWalkable(col + DIR_DELTAS[d].dc, row + DIR_DELTAS[d].dr, false)
+          this.isTileWalkable(
+            col + DIR_DELTAS[d].dc,
+            row + DIR_DELTAS[d].dr,
+            false,
+            canPassBricks
+          )
         );
         if (openDirs.length > 0) {
           openDirs.sort((a, b) => {
             const da =
-              Math.abs(col + DIR_DELTAS[a].dc - pCol) + Math.abs(row + DIR_DELTAS[a].dr - pRow);
+              Math.abs(col + DIR_DELTAS[a].dc - pCol) +
+              Math.abs(row + DIR_DELTAS[a].dr - pRow);
             const db =
-              Math.abs(col + DIR_DELTAS[b].dc - pCol) + Math.abs(row + DIR_DELTAS[b].dr - pRow);
+              Math.abs(col + DIR_DELTAS[b].dc - pCol) +
+              Math.abs(row + DIR_DELTAS[b].dr - pRow);
             return da - db;
           });
-          // Slight randomness so it explores around bricks
           e.dir =
             Math.random() < 0.78
               ? openDirs[0]
@@ -986,7 +1352,7 @@ export class BombermanEngine {
     const activeDelta = DIR_DELTAS[e.dir];
     const nx = e.x + activeDelta.dc * step;
     const ny = e.y + activeDelta.dr * step;
-    if (!this.collidesWithObstacles(nx, ny, 12, false)) {
+    if (!this.collidesWithObstacles(nx, ny, 12, false, canPassBricks)) {
       e.x = nx;
       e.y = ny;
       if (activeDelta.dc !== 0) e.y += (centerY - e.y) * Math.min(1, dt * 12);
@@ -998,7 +1364,8 @@ export class BombermanEngine {
     startCol: number,
     startRow: number,
     goalCol: number,
-    goalRow: number
+    goalRow: number,
+    canPassBricks: boolean
   ): Direction | null {
     if (startCol === goalCol && startRow === goalRow) return null;
 
@@ -1010,21 +1377,23 @@ export class BombermanEngine {
     for (const d of ALL_DIRS) {
       const nc = startCol + DIR_DELTAS[d].dc;
       const nr = startRow + DIR_DELTAS[d].dr;
-      if (this.isTileWalkable(nc, nr, false)) {
+      if (this.isTileWalkable(nc, nr, false, canPassBricks)) {
         if (nc === goalCol && nr === goalRow) return d;
         visited.add(this.cellKey(nc, nr));
         queue.push({ col: nc, row: nr, firstDir: d });
       }
     }
 
-    while (queue.length > 0) {
+    let checks = 0;
+    while (queue.length > 0 && checks < 420) {
+      checks++;
       const cur = queue.shift()!;
       for (const d of ALL_DIRS) {
         const nc = cur.col + DIR_DELTAS[d].dc;
         const nr = cur.row + DIR_DELTAS[d].dr;
         const key = this.cellKey(nc, nr);
         if (visited.has(key)) continue;
-        if (!this.isTileWalkable(nc, nr, false)) continue;
+        if (!this.isTileWalkable(nc, nr, false, canPassBricks)) continue;
         if (nc === goalCol && nr === goalRow) {
           return cur.firstDir;
         }
@@ -1048,55 +1417,99 @@ export class BombermanEngine {
       if (this.player.alive && item.col === pCol && item.row === pRow) {
         this.revealedItems.splice(i, 1);
         retroAudio.playPowerUp();
-        this.addScore(150);
+        this.addScore(200);
 
-        if (item.type === 'BOMB_UP') {
-          this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
-          this.popups.push({
-            x: (item.col + 0.5) * TILE_SIZE,
-            y: item.row * TILE_SIZE,
-            text: '+1 BOM',
-            color: '#60A5FA',
-            life: 1.0,
-          });
-        } else if (item.type === 'FIRE_UP') {
-          this.player.fireRange = Math.min(7, this.player.fireRange + 1);
-          this.popups.push({
-            x: (item.col + 0.5) * TILE_SIZE,
-            y: item.row * TILE_SIZE,
-            text: '+1 LỬA',
-            color: '#FB923C',
-            life: 1.0,
-          });
-        } else {
-          this.player.hasRemote = true;
-          this.popups.push({
-            x: (item.col + 0.5) * TILE_SIZE,
-            y: item.row * TILE_SIZE,
-            text: '+KÍCH NỔ!',
-            color: '#38BDF8',
-            life: 1.2,
-          });
+        let label = '+VẬT PHẨM!';
+        let color = '#FACC15';
+
+        switch (item.type) {
+          case 'BOMB_UP':
+            this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
+            label = '+1 BOM';
+            color = '#60A5FA';
+            break;
+          case 'FIRE_UP':
+            this.player.fireRange = Math.min(7, this.player.fireRange + 1);
+            label = '+1 LỬA';
+            color = '#FB923C';
+            break;
+          case 'SPEED_UP':
+            this.player.speed = Math.min(184, this.player.speed + 18);
+            label = '+TỐC ĐỘ!';
+            color = '#38BDF8';
+            break;
+          case 'REMOTE':
+            this.player.hasRemote = true;
+            label = '+KÍCH NỔ!';
+            color = '#38BDF8';
+            break;
+          case 'WALL_PASS':
+            this.player.hasWallPass = true;
+            label = '+XUYÊN GẠCH!';
+            color = '#C084FC';
+            break;
+          case 'BOMB_PASS':
+            this.player.hasBombPass = true;
+            label = '+XUYÊN BOM!';
+            color = '#67E8F9';
+            break;
+          case 'FLAME_PASS':
+            this.player.hasFlamePass = true;
+            label = '+MIỄN LỬA!';
+            color = '#60A5FA';
+            break;
+          case 'MYSTERY':
+            this.player.mysteryTimer = 10.0;
+            label = 'BẤT TỬ 10s!';
+            color = '#F472B6';
+            break;
         }
+
+        this.popups.push({
+          x: (item.col + 0.5) * TILE_SIZE,
+          y: item.row * TILE_SIZE,
+          text: label,
+          color,
+          life: 1.2,
+        });
         this.pushHud(true);
       }
     }
   }
 
   private checkWinCondition(): void {
-    if (!this.player.alive || !this.door.revealed || !this.door.unlocked) return;
+    if (
+      this.isBonusStage ||
+      !this.player.alive ||
+      !this.door.revealed ||
+      !this.door.unlocked
+    ) {
+      return;
+    }
     const pCol = Math.floor(this.player.x / TILE_SIZE);
     const pRow = Math.floor(this.player.y / TILE_SIZE);
     if (pCol === this.door.col && pRow === this.door.row) {
-      this.status = 'STAGE_CLEAR';
-      this.stageClearDelay = 2.6;
-      this.stageClearBonus = Math.round(this.timeLeft) * 10 + this.stage * 200;
-      this.addScore(this.stageClearBonus);
-      this.saveHighScore();
-      retroAudio.stopBgm();
-      retroAudio.playStageClear();
-      this.pushHud(true);
+      this.completeStage();
     }
+  }
+
+  private completeStage(): void {
+    this.status = 'STAGE_CLEAR';
+    this.stageClearDelay = 2.6;
+    if (this.isBonusStage) {
+      this.stageClearBonus = 1000;
+      this.pendingBonusStage = false;
+    } else {
+      this.stageClearBonus = Math.round(this.timeLeft) * 10 + this.stage * 200;
+      if (this.stage % 5 === 0) {
+        this.pendingBonusStage = true;
+      }
+    }
+    this.addScore(this.stageClearBonus);
+    this.saveHighScore();
+    retroAudio.stopBgm();
+    retroAudio.playStageClear();
+    this.pushHud(true);
   }
 
   private updateBrickAnims(dt: number): void {
@@ -1163,7 +1576,12 @@ export class BombermanEngine {
     }
   }
 
-  private spawnSparks(cx: number, cy: number, count: number, electricBlue: boolean): void {
+  private spawnSparks(
+    cx: number,
+    cy: number,
+    count: number,
+    electricBlue: boolean
+  ): void {
     const sparkPalette = electricBlue
       ? ['#38BDF8', '#7DD3FC', '#FACC15']
       : ['#FACC15', '#38BDF8', '#F97316'];
@@ -1232,21 +1650,64 @@ export class BombermanEngine {
     this.onHudChange({
       status: this.status,
       stage: this.stage,
+      isBonusStage: this.isBonusStage,
       score: this.score,
       highScore: this.highScore,
       lives: this.player.lives,
-      maxBombs: this.player.maxBombs,
+      maxBombs: this.isBonusStage ? 99 : this.player.maxBombs,
       activeBombs: this.bombs.length,
       fireRange: this.player.fireRange,
+      speedLevel: Math.round((this.player.speed - 112) / 18) + 1,
       hasRemote: this.player.hasRemote,
+      hasWallPass: this.player.hasWallPass,
+      hasBombPass: this.player.hasBombPass,
+      hasFlamePass: this.player.hasFlamePass,
+      mysteryTime: Math.ceil(this.player.mysteryTimer),
       enemiesRemaining: this.enemies.filter((e) => e.alive).length,
       doorUnlocked: this.door.unlocked,
       timeLeft: Math.ceil(this.timeLeft),
+      pontanActive: this.pontanActive,
       stageClearBonus: this.stageClearBonus,
     });
   }
 
-  public render(ctx: CanvasRenderingContext2D): void {
+  public render(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    const aspect = Math.max(0.45, viewW / Math.max(1, viewH));
+    let camH = Math.max(
+      8.5 * TILE_SIZE,
+      Math.min(
+        WORLD_HEIGHT,
+        Math.round((16.5 * TILE_SIZE) / Math.max(0.75, aspect))
+      )
+    );
+    let camW = camH * aspect;
+    if (camW > WORLD_WIDTH) {
+      camW = WORLD_WIDTH;
+      camH = camW / aspect;
+    }
+
+    this.lastCamW = camW;
+    this.lastCamH = camH;
+
+    const maxCamX = Math.max(0, WORLD_WIDTH - camW);
+    const maxCamY = Math.max(0, WORLD_HEIGHT - camH);
+
+    let targetCamX: number;
+    let targetCamY: number;
+
+    if (this.status === 'TITLE') {
+      // Gentle attract pan across the 31x13 NES arena
+      targetCamX = (Math.sin(this.totalTime * 0.25) * 0.5 + 0.5) * maxCamX;
+      targetCamY = maxCamY * 0.5;
+    } else {
+      targetCamX = Math.max(0, Math.min(maxCamX, this.player.x - camW / 2));
+      targetCamY = Math.max(0, Math.min(maxCamY, this.player.y - camH / 2));
+    }
+
+    const lerp = this.status === 'STAGE_INTRO' ? 1 : 0.14;
+    this.camX += (targetCamX - this.camX) * lerp;
+    this.camY += (targetCamY - this.camY) * lerp;
+
     let sx = 0;
     let sy = 0;
     if (this.shakeTimer > 0) {
@@ -1268,8 +1729,13 @@ export class BombermanEngine {
       this.particles,
       this.popups,
       this.totalTime,
+      this.camX,
+      this.camY,
+      camW,
+      camH,
       sx,
-      sy
+      sy,
+      this.isBonusStage
     );
   }
 }

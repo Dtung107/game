@@ -15,6 +15,51 @@ if (fs.existsSync(stylesPath)) {
   }
 }
 
+// Lock Android APK orientation to sensorLandscape
+const manifestPath = path.resolve('android/app/src/main/AndroidManifest.xml');
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  if (!manifest.includes('android:screenOrientation')) {
+    manifest = manifest.replace(
+      /<activity\b([^>]*android:name="[^"]*MainActivity"[^>]*)>/,
+      '<activity$1 android:screenOrientation="sensorLandscape">'
+    );
+    fs.writeFileSync(manifestPath, manifest, 'utf8');
+  }
+}
+
+// Wire custom 8-bit icon into Android launcher mipmaps
+const resDir = path.resolve('android/app/src/main/res');
+const stdIcon = path.resolve('public/pwa-512x512.png');
+const maskIcon = path.resolve('public/pwa-maskable-512x512.png');
+if (fs.existsSync(resDir) && fs.existsSync(stdIcon)) {
+  const mipmaps = [
+    'mipmap-mdpi',
+    'mipmap-hdpi',
+    'mipmap-xhdpi',
+    'mipmap-xxhdpi',
+    'mipmap-xxxhdpi',
+  ];
+  for (const dirName of mipmaps) {
+    const targetDir = path.join(resDir, dirName);
+    if (fs.existsSync(targetDir)) {
+      fs.copyFileSync(stdIcon, path.join(targetDir, 'ic_launcher.png'));
+      fs.copyFileSync(stdIcon, path.join(targetDir, 'ic_launcher_round.png'));
+      if (fs.existsSync(maskIcon)) {
+        fs.copyFileSync(maskIcon, path.join(targetDir, 'ic_launcher_foreground.png'));
+      }
+    }
+  }
+  const bgXml = path.join(resDir, 'values', 'ic_launcher_background.xml');
+  if (fs.existsSync(bgXml)) {
+    fs.writeFileSync(
+      bgXml,
+      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0E4A1B</color>\n</resources>\n`,
+      'utf8'
+    );
+  }
+}
+
 const mainActivityPath = path.resolve(
   'android/app/src/main/java/com/retro/bomberman1985/MainActivity.java'
 );
@@ -76,4 +121,4 @@ public class MainActivity extends BridgeActivity {
   'utf8'
 );
 
-console.log('Patched Android MainActivity and styles.xml for immersive fullscreen.');
+console.log('Patched Android MainActivity, landscape orientation, launcher icons, and fullscreen styles.');

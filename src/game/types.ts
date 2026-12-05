@@ -1,12 +1,20 @@
-export const GRID_COLS = 15;
+export const GRID_COLS = 31;
 export const GRID_ROWS = 13;
 export const TILE_SIZE = 32;
-export const CANVAS_WIDTH = GRID_COLS * TILE_SIZE; // 480
-export const CANVAS_HEIGHT = GRID_ROWS * TILE_SIZE; // 416
+export const WORLD_WIDTH = GRID_COLS * TILE_SIZE; // 992
+export const WORLD_HEIGHT = GRID_ROWS * TILE_SIZE; // 416
 export const BOMB_FUSE_SECONDS = 2.5;
 export const FLAME_DURATION_SECONDS = 0.55;
+export const STAGE_TIME_SECONDS = 200;
+export const BONUS_TIME_SECONDS = 35;
 
-export type GameStatus = 'TITLE' | 'PLAYING' | 'PAUSED' | 'STAGE_CLEAR' | 'GAME_OVER';
+export type GameStatus =
+  | 'TITLE'
+  | 'STAGE_INTRO'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'STAGE_CLEAR'
+  | 'GAME_OVER';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
@@ -16,9 +24,17 @@ export enum TileType {
   BRICK = 2,
 }
 
-export type PowerUpType = 'BOMB_UP' | 'FIRE_UP' | 'REMOTE';
+export type PowerUpType =
+  | 'BOMB_UP'
+  | 'FIRE_UP'
+  | 'SPEED_UP'
+  | 'REMOTE'
+  | 'WALL_PASS'
+  | 'BOMB_PASS'
+  | 'FLAME_PASS'
+  | 'MYSTERY';
 
-export type EnemyType = 'BALLOOM' | 'ONION';
+export type EnemyType = 'BALLOOM' | 'ONION' | 'BARREL' | 'GHOST' | 'PONTAN';
 
 export interface HiddenCell {
   powerUp?: PowerUpType;
@@ -38,19 +54,24 @@ export interface ExitDoor {
   row: number;
   revealed: boolean;
   unlocked: boolean;
+  hitImmunity: number;
 }
 
 export interface Player {
-  x: number; // pixel center X
-  y: number; // pixel center Y
+  x: number;
+  y: number;
   dir: Direction;
   moving: boolean;
   walkTimer: number;
   stepToggle: boolean;
-  speed: number; // pixels/sec
+  speed: number;
   maxBombs: number;
   fireRange: number;
   hasRemote: boolean;
+  hasWallPass: boolean;
+  hasBombPass: boolean;
+  hasFlamePass: boolean;
+  mysteryTimer: number;
   lives: number;
   alive: boolean;
   deathTimer: number;
@@ -62,7 +83,7 @@ export interface Bomb {
   id: number;
   col: number;
   row: number;
-  timer: number; // counts down from 2.5
+  timer: number;
   range: number;
   pulsePhase: number;
 }
@@ -137,15 +158,22 @@ export interface InputState {
 export interface HudSnapshot {
   status: GameStatus;
   stage: number;
+  isBonusStage: boolean;
   score: number;
   highScore: number;
   lives: number;
   maxBombs: number;
   activeBombs: number;
   fireRange: number;
+  speedLevel: number;
   hasRemote: boolean;
+  hasWallPass: boolean;
+  hasBombPass: boolean;
+  hasFlamePass: boolean;
+  mysteryTime: number;
   enemiesRemaining: number;
   doorUnlocked: boolean;
   timeLeft: number;
+  pontanActive: boolean;
   stageClearBonus: number;
 }
