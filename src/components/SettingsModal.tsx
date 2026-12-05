@@ -109,7 +109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 font-arcade text-sm font-bold text-white">
                   <Minimize2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  Bản đồ Gọn (15×13)
+                  Bản đồ Gọn (19×13)
                 </span>
                 {mapMode === 'COMPACT' && (
                   <span className="text-[10px] font-arcade font-bold text-emerald-300">
@@ -118,7 +118,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
               <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                Hiển thị đầy đủ 100% bản đồ ở giữa, mọi nút bấm nằm bên ngoài khung game.
+                Hiển thị đầy đủ 100% bản đồ tràn viền trên-dưới ở giữa, mọi nút bấm và thông số nằm bên ngoài.
               </p>
             </button>
           </div>

@@ -1,5 +1,5 @@
 export const WIDE_GRID_COLS = 31;
-export const COMPACT_GRID_COLS = 15;
+export const COMPACT_GRID_COLS = 19;
 export const GRID_COLS = 31;
 export const GRID_ROWS = 13;
 export const TILE_SIZE = 32;

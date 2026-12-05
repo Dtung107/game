@@ -282,7 +282,7 @@ export class BombermanEngine {
     this.shakeTimer = 0;
     this.bonusWaveTimer = 2.0;
 
-    // 1. Build outer concrete walls + inner pillar grid (15x13 or 31x13)
+    // 1. Build outer concrete walls + inner pillar grid (19x13 or 31x13)
     for (let r = 0; r < GRID_ROWS; r++) {
       const rowArr: TileType[] = [];
       for (let c = 0; c < this.gridCols; c++) {

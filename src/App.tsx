@@ -282,7 +282,10 @@ export default function App() {
     hud.status === 'STAGE_INTRO' ||
     hud.status === 'STAGE_CLEAR';
 
-  // Resize canvas dynamically for either WIDE full-bleed or COMPACT 15:13 center frame
+  const isCompactMode = mapMode === 'COMPACT';
+  const isCompactLandscape = viewSize.w >= viewSize.h;
+
+  // Resize canvas dynamically for either WIDE full-bleed or COMPACT 19:13 center frame
   useEffect(() => {
     mapModeRef.current = mapMode;
     const syncCanvasSize = () => {
@@ -307,8 +310,8 @@ export default function App() {
           boxH = Math.max(100, hostRect.height);
           boxW = boxH * ratio;
         }
-        const cw = Math.max(120, Math.floor(boxW));
-        const ch = Math.max(100, Math.floor(boxH));
+        const cw = Math.max(120, Math.round(boxW));
+        const ch = Math.max(100, Math.round(boxH));
         setCompactCanvasBox((prev) =>
           prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }
         );
@@ -347,7 +350,7 @@ export default function App() {
       window.removeEventListener('resize', syncCanvasSize);
       window.removeEventListener('orientationchange', syncCanvasSize);
     };
-  }, [mapMode, showGameplayHudAndControls]);
+  }, [mapMode, showGameplayHudAndControls, isCompactLandscape]);
 
   // Initialize game engine & 60fps loop once
   useEffect(() => {
@@ -519,10 +522,8 @@ export default function App() {
           ? 'Nút Kích nổ'
           : null;
 
-  const isCompactMode = mapMode === 'COMPACT';
-  const isCompactLandscape = viewSize.w >= viewSize.h;
   const compactScale = isCompactLandscape
-    ? Math.min(controlLayout.scale, viewSize.w < 740 ? 0.85 : 1.05)
+    ? Math.min(controlLayout.scale, viewSize.w < 740 ? 0.82 : 1.0)
     : Math.min(controlLayout.scale, viewSize.w < 380 ? 0.85 : 1.0);
   const scaledDpadSize = Math.round(DPAD_BASE_SIZE * compactScale);
   const scaledBombSize = Math.round(BOMB_BASE_SIZE * compactScale);
@@ -662,11 +663,11 @@ export default function App() {
     >
       {isCompactMode ? (
         <>
-          {/* COMPACT MODE: Slim Top HUD above playfield */}
-          {showGameplayHudAndControls && (
+          {/* COMPACT PORTRAIT ONLY: Slim top HUD bar */}
+          {showGameplayHudAndControls && !isCompactLandscape && (
             <header
               aria-label="Thông số màn chơi"
-              className="relative z-10 h-8 shrink-0 bg-black/85 border-b border-white/15 px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
+              className="relative z-10 h-7 shrink-0 bg-black/85 border-b border-white/15 px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
             >
               {hudContent}
             </header>
@@ -675,12 +676,12 @@ export default function App() {
           {/* COMPACT PLAYFIELD + OUTSIDE CONTROLS */}
           {showGameplayHudAndControls ? (
             isCompactLandscape ? (
-              <main className="flex-1 min-h-0 w-full flex flex-row items-stretch justify-between gap-2 px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+              <main className="flex-1 min-h-0 w-full flex flex-row items-stretch justify-between gap-1.5 pl-[max(0.375rem,env(safe-area-inset-left))] pr-[max(0.375rem,env(safe-area-inset-right))] py-0">
                 {/* Left Wing Outside Map: MENU top + Detonate & Bomb bottom */}
-                <div className="shrink-0 flex flex-col items-center justify-between py-1 px-1">
+                <div className="shrink-0 flex flex-col items-center justify-between py-1.5">
                   <CornerMenuButton onMenuPress={handleOpenMenu} solid />
 
-                  <div className="flex flex-col items-center gap-2">
+                  <div className="flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)]">
                     <div
                       className="relative flex items-center justify-center shrink-0"
                       style={{
@@ -708,13 +709,13 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Center Full 15x13 Map (100% visible, zero scroll) */}
+                {/* Center Full 19x13 Map: flush top & bottom edges (tràn viền) */}
                 <div
                   ref={canvasHostRef}
                   className="flex-1 min-w-0 min-h-0 flex items-center justify-center"
                 >
                   <div
-                    className="relative rounded-md border-2 border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
+                    className="relative border-x border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
                     style={{
                       width: compactCanvasBox.w,
                       height: compactCanvasBox.h,
@@ -727,10 +728,103 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Wing Outside Map: D-Pad */}
-                <div className="shrink-0 flex flex-col items-center justify-end py-1 px-1">
+                {/* Right Wing Outside Map: Shrunken Game Progress HUD top + D-Pad bottom */}
+                <div
+                  className="shrink-0 flex flex-col items-center justify-between py-1.5"
+                  style={{ width: Math.max(132, scaledDpadSize) }}
+                >
+                  {/* Compact Mini HUD outside map */}
+                  <aside
+                    aria-label="Thông số màn chơi"
+                    className="w-full rounded-lg bg-black/75 border border-white/15 px-2 py-1.5 font-mono-arcade tabular-nums text-[10px] leading-tight space-y-1 pointer-events-none"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`font-arcade font-bold tracking-wider ${
+                          hud.isBonusStage ? 'text-amber-300' : 'text-emerald-300'
+                        }`}
+                      >
+                        {hud.isBonusStage ? 'BONUS' : `MÀN ${hud.stage}`}
+                      </span>
+                      {!hud.isBonusStage && (
+                        <span
+                          className={`font-bold ${
+                            hud.doorUnlocked ? 'text-emerald-400' : 'text-rose-300'
+                          }`}
+                        >
+                          {hud.doorUnlocked ? 'CỬA MỞ' : `QUÁI ${hud.enemiesRemaining}`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1">
+                      <span>
+                        <span className="text-slate-400">TIME </span>
+                        <span
+                          className={`font-bold ${
+                            hud.pontanActive || hud.timeLeft <= 45
+                              ? 'text-rose-400 animate-pulse'
+                              : 'text-white'
+                          }`}
+                        >
+                          {String(hud.timeLeft).padStart(3, '0')}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-0.5 font-bold text-white">
+                        <Heart className="w-3 h-3 text-rose-400 fill-rose-400" />
+                        <span>LEFT {hud.lives}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-slate-400">SCORE</span>
+                      <span className="font-bold text-amber-300">
+                        {String(hud.score).padStart(6, '0')}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-1">
+                      <span className="flex items-center gap-0.5 text-sky-300">
+                        <span className="inline-block w-2 h-2 rounded-full bg-slate-200 border border-slate-900" />
+                        <span>{hud.isBonusStage ? '∞' : hud.maxBombs}</span>
+                      </span>
+                      <span className="flex items-center gap-0.5 text-orange-400">
+                        <Flame className="w-3 h-3" />
+                        <span>{hud.fireRange}</span>
+                      </span>
+                      {hud.speedLevel > 1 && (
+                        <span className="flex items-center gap-0.5 text-cyan-300">
+                          <Footprints className="w-3 h-3" />
+                          <span>{hud.speedLevel}</span>
+                        </span>
+                      )}
+                      {hud.hasRemote && (
+                        <Zap className="w-3 h-3 text-sky-400 fill-sky-400" />
+                      )}
+                      {hud.hasWallPass && (
+                        <span className="px-1 rounded bg-purple-500/35 text-purple-200 font-arcade text-[8px] font-bold">
+                          GẠCH
+                        </span>
+                      )}
+                      {hud.hasBombPass && (
+                        <span className="px-1 rounded bg-cyan-500/35 text-cyan-200 font-arcade text-[8px] font-bold">
+                          BOM
+                        </span>
+                      )}
+                      {hud.hasFlamePass && (
+                        <Shield className="w-3 h-3 text-blue-400 fill-blue-400/40" />
+                      )}
+                      {hud.mysteryTime > 0 && (
+                        <span className="flex items-center gap-0.5 text-pink-300 font-bold animate-pulse">
+                          <Sparkles className="w-3 h-3" />
+                          <span>{hud.mysteryTime}s</span>
+                        </span>
+                      )}
+                    </div>
+                  </aside>
+
                   <div
-                    className="relative flex items-center justify-center shrink-0"
+                    className="relative flex items-center justify-center shrink-0 pb-[env(safe-area-inset-bottom)]"
                     style={{ width: scaledDpadSize, height: scaledDpadSize }}
                   >
                     <div style={{ transform: `scale(${compactScale})` }}>
@@ -740,12 +834,12 @@ export default function App() {
                 </div>
               </main>
             ) : (
-              /* Portrait Compact Layout: Top Menu, Center Full 15x13 Map, Bottom Outside Deck */
-              <main className="flex-1 min-h-0 w-full flex flex-col items-stretch justify-between gap-2 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              /* Portrait Compact Layout: Top Menu, Center Full 19x13 Map, Bottom Outside Deck */
+              <main className="flex-1 min-h-0 w-full flex flex-col items-stretch justify-between gap-1.5 px-1.5 py-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
                 <div className="shrink-0 flex items-center justify-between px-1">
                   <CornerMenuButton onMenuPress={handleOpenMenu} solid />
                   <span className="font-arcade text-[10px] tracking-wider text-emerald-300/80">
-                    BẢN ĐỒ GỌN 15×13
+                    BẢN ĐỒ GỌN 19×13
                   </span>
                 </div>
 
@@ -754,7 +848,7 @@ export default function App() {
                   className="flex-1 min-w-0 min-h-0 flex items-center justify-center"
                 >
                   <div
-                    className="relative rounded-md border-2 border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
+                    className="relative border border-white/20 shadow-[0_0_24px_rgba(0,0,0,0.65)] overflow-hidden bg-[#146625]"
                     style={{
                       width: compactCanvasBox.w,
                       height: compactCanvasBox.h,
@@ -809,10 +903,10 @@ export default function App() {
             /* TITLE / GAME_OVER background canvas in COMPACT mode */
             <div
               ref={canvasHostRef}
-              className="flex-1 min-w-0 min-h-0 flex items-center justify-center p-2"
+              className="flex-1 min-w-0 min-h-0 flex items-center justify-center p-0"
             >
               <div
-                className="relative rounded-md border border-white/15 overflow-hidden bg-[#146625]"
+                className="relative border-x border-white/15 overflow-hidden bg-[#146625]"
                 style={{
                   width: compactCanvasBox.w,
                   height: compactCanvasBox.h,
@@ -1001,7 +1095,7 @@ export default function App() {
             </h1>
             <p className="mt-1.5 max-w-sm text-xs sm:text-sm text-slate-200 leading-relaxed">
               {isCompactMode
-                ? 'Chế độ Bản đồ Gọn 15×13 · Hiển thị trọn bản đồ · Nút bấm nằm ngoài khung game.'
+                ? 'Chế độ Bản đồ Gọn 19×13 tràn viền trên-dưới · Hiển thị trọn bản đồ · Nút bấm nằm ngoài khung game.'
                 : 'Phiên bản NES 31×13 cuộn ngang chuẩn gốc · 8 vật phẩm · Quái vật & Màn Thưởng mỗi 5 màn.'}
             </p>
 
@@ -1094,7 +1188,7 @@ export default function App() {
 
             <p className="mt-1.5 font-mono-arcade text-xs text-slate-300">
               {hud.isBonusStage ? 'Bonus' : `Màn ${hud.stage}`} · Điểm {hud.score} · Mạng{' '}
-              {hud.lives} · {isCompactMode ? 'Gọn 15×13' : 'Rộng 31×13'}
+              {hud.lives} · {isCompactMode ? 'Gọn 19×13' : 'Rộng 31×13'}
             </p>
 
             <div className="mt-4 flex flex-col gap-2">
