@@ -27,6 +27,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Configure preinstalled Android SDK
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -54,9 +59,24 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
+        env:
+          GRADLE_OPTS: >-
+            -Dorg.gradle.internal.http.connectionTimeout=120000
+            -Dorg.gradle.internal.http.socketTimeout=120000
+            -Dorg.gradle.internal.repository.max.tentatives=5
+            -Dorg.gradle.internal.repository.initial.backoff=1500
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          for attempt in 1 2 3; do
+            echo "=== Gradle assembleDebug attempt $attempt/3 ==="
+            if ./gradlew assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "Attempt $attempt failed; retrying in 10s..."
+            sleep 10
+          done
+          echo "All 3 Gradle build attempts failed."
+          exit 1
 
       - name: Prepare named APK file
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Bomberman1985.apk
