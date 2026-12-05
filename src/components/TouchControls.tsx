@@ -312,6 +312,7 @@ interface DraggableControlWrapperProps {
   viewH: number;
   scale: number;
   opacity: number;
+  safeTop?: number;
   editing: boolean;
   isActiveDrag: boolean;
   onDragStart: (id: ControlId) => void;
@@ -332,6 +333,7 @@ export const DraggableControlWrapper: React.FC<DraggableControlWrapperProps> = (
   viewH,
   scale,
   opacity,
+  safeTop = 40,
   editing,
   isActiveDrag,
   onDragStart,
@@ -367,7 +369,7 @@ export const DraggableControlWrapper: React.FC<DraggableControlWrapperProps> = (
     e.stopPropagation();
     const rawCx = e.clientX - grabOffsetRef.current.x;
     const rawCy = e.clientY - grabOffsetRef.current.y;
-    const bounds = getControlBounds(viewW, viewH, baseW, baseH, scale);
+    const bounds = getControlBounds(viewW, viewH, baseW, baseH, scale, safeTop);
     const cx = Math.max(bounds.minCx, Math.min(bounds.maxCx, rawCx));
     const cy = Math.max(bounds.minCy, Math.min(bounds.maxCy, rawCy));
     const nx =
@@ -397,7 +399,8 @@ export const DraggableControlWrapper: React.FC<DraggableControlWrapperProps> = (
       viewH,
       baseW,
       baseH,
-      scale
+      scale,
+      safeTop
     );
     positionedStyle = {
       left: `${cx}px`,
@@ -478,6 +481,7 @@ export const ControlLayoutToolbar: React.FC<ControlLayoutToolbarProps> = ({
     { label: '50%', value: 0.5 },
     { label: '70%', value: 0.7 },
     { label: '90%', value: 0.9 },
+    { label: '100%', value: 1.0 },
   ];
 
   return (

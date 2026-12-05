@@ -32,8 +32,8 @@ import {
 import {
   ControlId,
   ControlLayoutConfig,
-  DEFAULT_CONTROL_LAYOUT,
   NormalizedPoint,
+  getDefaultControlLayout,
   loadControlLayout,
   loadMapMode,
   saveControlLayout,
@@ -116,7 +116,7 @@ export default function App() {
     h: number;
   }>({ w: 480, h: 416 });
   const [controlLayout, setControlLayout] = useState<ControlLayoutConfig>(() =>
-    loadControlLayout()
+    loadControlLayout(loadMapMode())
   );
   const [customizingLayout, setCustomizingLayout] = useState<boolean>(false);
   const [draftLayout, setDraftLayout] = useState<ControlLayoutConfig>(
@@ -207,29 +207,35 @@ export default function App() {
     saveMapMode(mode);
     mapModeRef.current = mode;
     setMapMode(mode);
-    if (mode === 'COMPACT') {
-      setCustomizingLayout(false);
-    }
+    const nextLayout = loadControlLayout(mode);
+    setControlLayout(nextLayout);
+    setDraftLayout(nextLayout);
     engineRef.current?.setMapMode(mode);
   }, []);
 
-  const handleSettingsScaleChange = useCallback((scale: number) => {
-    setControlLayout((prev) => {
-      const next = { ...prev, scale };
-      saveControlLayout(next);
-      setDraftLayout(next);
-      return next;
-    });
-  }, []);
+  const handleSettingsScaleChange = useCallback(
+    (scale: number) => {
+      setControlLayout((prev) => {
+        const next = { ...prev, scale };
+        saveControlLayout(next, mapMode);
+        setDraftLayout(next);
+        return next;
+      });
+    },
+    [mapMode]
+  );
 
-  const handleSettingsOpacityChange = useCallback((opacity: number) => {
-    setControlLayout((prev) => {
-      const next = { ...prev, opacity };
-      saveControlLayout(next);
-      setDraftLayout(next);
-      return next;
-    });
-  }, []);
+  const handleSettingsOpacityChange = useCallback(
+    (opacity: number) => {
+      setControlLayout((prev) => {
+        const next = { ...prev, opacity };
+        saveControlLayout(next, mapMode);
+        setDraftLayout(next);
+        return next;
+      });
+    },
+    [mapMode]
+  );
 
   const handleOpenControlSettings = useCallback(() => {
     const status = engineRef.current?.getStatus();
@@ -244,14 +250,14 @@ export default function App() {
   }, [controlLayout]);
 
   const handleSaveControlSettings = useCallback(() => {
-    saveControlLayout(draftLayout);
+    saveControlLayout(draftLayout, mapMode);
     setControlLayout(draftLayout);
     setCustomizingLayout(false);
     setActiveDragId(null);
     if (engineRef.current?.getStatus() === 'PAUSED') {
       setMenuOpen(true);
     }
-  }, [draftLayout]);
+  }, [draftLayout, mapMode]);
 
   const handleCancelControlSettings = useCallback(() => {
     setDraftLayout(controlLayout);
@@ -263,8 +269,8 @@ export default function App() {
   }, [controlLayout]);
 
   const handleResetControlSettings = useCallback(() => {
-    setDraftLayout({ ...DEFAULT_CONTROL_LAYOUT });
-  }, []);
+    setDraftLayout(getDefaultControlLayout(mapMode));
+  }, [mapMode]);
 
   const handleDraftPositionChange = useCallback(
     (id: ControlId, next: NormalizedPoint) => {
@@ -350,7 +356,7 @@ export default function App() {
       window.removeEventListener('resize', syncCanvasSize);
       window.removeEventListener('orientationchange', syncCanvasSize);
     };
-  }, [mapMode, showGameplayHudAndControls, isCompactLandscape]);
+  }, [mapMode, showGameplayHudAndControls, customizingLayout, isCompactLandscape]);
 
   // Initialize game engine & 60fps loop once
   useEffect(() => {
@@ -523,8 +529,10 @@ export default function App() {
           : null;
 
   const compactScale = isCompactLandscape
-    ? Math.min(controlLayout.scale, viewSize.w < 740 ? 0.82 : 1.0)
-    : Math.min(controlLayout.scale, viewSize.w < 380 ? 0.85 : 1.0);
+    ? Math.min(activeLayout.scale, viewSize.w < 720 ? 0.85 : 1.15)
+    : Math.min(activeLayout.scale, viewSize.w < 380 ? 0.85 : 1.15);
+  const effectiveScale = isCompactMode ? compactScale : activeLayout.scale;
+  const controlSafeTop = isCompactMode && isCompactLandscape ? 10 : 40;
   const scaledDpadSize = Math.round(DPAD_BASE_SIZE * compactScale);
   const scaledBombSize = Math.round(BOMB_BASE_SIZE * compactScale);
   const scaledDetonateSize = Math.round(DETONATE_BASE_SIZE * compactScale);
@@ -664,49 +672,37 @@ export default function App() {
       {isCompactMode ? (
         <>
           {/* COMPACT PORTRAIT ONLY: Slim top HUD bar */}
-          {showGameplayHudAndControls && !isCompactLandscape && (
-            <header
-              aria-label="Thông số màn chơi"
-              className="relative z-10 h-7 shrink-0 bg-black/85 border-b border-white/15 px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
-            >
-              {hudContent}
-            </header>
-          )}
+          {(showGameplayHudAndControls || customizingLayout) &&
+            !isCompactLandscape && (
+              <header
+                aria-label="Thông số màn chơi"
+                className="relative z-10 h-7 shrink-0 bg-black/85 border-b border-white/15 px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-2 pointer-events-none"
+              >
+                {hudContent}
+              </header>
+            )}
 
-          {/* COMPACT PLAYFIELD + OUTSIDE CONTROLS */}
-          {showGameplayHudAndControls ? (
+          {/* COMPACT PLAYFIELD + OUTSIDE WING RESERVES */}
+          {showGameplayHudAndControls || customizingLayout ? (
             isCompactLandscape ? (
               <main className="flex-1 min-h-0 w-full flex flex-row items-stretch justify-between gap-1.5 pl-[max(0.375rem,env(safe-area-inset-left))] pr-[max(0.375rem,env(safe-area-inset-right))] py-0">
-                {/* Left Wing Outside Map: MENU top + Detonate & Bomb bottom */}
-                <div className="shrink-0 flex flex-col items-center justify-between py-1.5">
-                  <CornerMenuButton onMenuPress={handleOpenMenu} solid />
-
-                  <div className="flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)]">
-                    <div
-                      className="relative flex items-center justify-center shrink-0"
-                      style={{
-                        width: scaledDetonateSize,
-                        height: scaledDetonateSize,
-                      }}
-                    >
-                      <div style={{ transform: `scale(${compactScale})` }}>
-                        <DetonateButton
-                          onDetonatePress={handleTouchDetonate}
-                          hasRemote={hud.hasRemote}
-                          activeBombs={hud.activeBombs}
-                        />
-                      </div>
-                    </div>
-
-                    <div
-                      className="relative flex items-center justify-center shrink-0"
-                      style={{ width: scaledBombSize, height: scaledBombSize }}
-                    >
-                      <div style={{ transform: `scale(${compactScale})` }}>
-                        <BombButton onBombPress={handleTouchBomb} />
-                      </div>
-                    </div>
-                  </div>
+                {/* Left Wing: MENU top + reserved space for Detonate & Bomb */}
+                <div
+                  className="shrink-0 flex flex-col items-center justify-between py-1.5"
+                  style={{ width: Math.max(84, scaledBombSize) }}
+                >
+                  <CornerMenuButton
+                    onMenuPress={handleOpenMenu}
+                    dimmed={customizingLayout}
+                    solid
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: scaledBombSize,
+                      height: scaledBombSize + scaledDetonateSize + 8,
+                    }}
+                  />
                 </div>
 
                 {/* Center Full 19x13 Map: flush top & bottom edges (tràn viền) */}
@@ -728,7 +724,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Wing Outside Map: Shrunken Game Progress HUD top + D-Pad bottom */}
+                {/* Right Wing: Shrunken Game Progress HUD top + reserved space for D-Pad */}
                 <div
                   className="shrink-0 flex flex-col items-center justify-between py-1.5"
                   style={{ width: Math.max(132, scaledDpadSize) }}
@@ -824,20 +820,20 @@ export default function App() {
                   </aside>
 
                   <div
-                    className="relative flex items-center justify-center shrink-0 pb-[env(safe-area-inset-bottom)]"
+                    aria-hidden="true"
                     style={{ width: scaledDpadSize, height: scaledDpadSize }}
-                  >
-                    <div style={{ transform: `scale(${compactScale})` }}>
-                      <DPadControl onDirectionChange={handleTouchDirection} />
-                    </div>
-                  </div>
+                  />
                 </div>
               </main>
             ) : (
-              /* Portrait Compact Layout: Top Menu, Center Full 19x13 Map, Bottom Outside Deck */
+              /* Portrait Compact Layout: Top Menu, Center Full 19x13 Map, Reserved Bottom Deck */
               <main className="flex-1 min-h-0 w-full flex flex-col items-stretch justify-between gap-1.5 px-1.5 py-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
                 <div className="shrink-0 flex items-center justify-between px-1">
-                  <CornerMenuButton onMenuPress={handleOpenMenu} solid />
+                  <CornerMenuButton
+                    onMenuPress={handleOpenMenu}
+                    dimmed={customizingLayout}
+                    solid
+                  />
                   <span className="font-arcade text-[10px] tracking-wider text-emerald-300/80">
                     BẢN ĐỒ GỌN 19×13
                   </span>
@@ -861,42 +857,11 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="shrink-0 flex items-end justify-between gap-2 px-1">
-                  <div className="flex items-end gap-2.5">
-                    <div
-                      className="relative flex items-center justify-center shrink-0"
-                      style={{ width: scaledBombSize, height: scaledBombSize }}
-                    >
-                      <div style={{ transform: `scale(${compactScale})` }}>
-                        <BombButton onBombPress={handleTouchBomb} />
-                      </div>
-                    </div>
-                    <div
-                      className="relative flex items-center justify-center shrink-0"
-                      style={{
-                        width: scaledDetonateSize,
-                        height: scaledDetonateSize,
-                      }}
-                    >
-                      <div style={{ transform: `scale(${compactScale})` }}>
-                        <DetonateButton
-                          onDetonatePress={handleTouchDetonate}
-                          hasRemote={hud.hasRemote}
-                          activeBombs={hud.activeBombs}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    className="relative flex items-center justify-center shrink-0"
-                    style={{ width: scaledDpadSize, height: scaledDpadSize }}
-                  >
-                    <div style={{ transform: `scale(${compactScale})` }}>
-                      <DPadControl onDirectionChange={handleTouchDirection} />
-                    </div>
-                  </div>
-                </div>
+                <div
+                  aria-hidden="true"
+                  className="shrink-0"
+                  style={{ height: Math.max(scaledDpadSize, scaledBombSize) }}
+                />
               </main>
             )
           ) : (
@@ -937,55 +902,73 @@ export default function App() {
               {hudContent}
             </header>
           )}
-          {/* LAYOUT EDIT MODE SCRIM & GUIDE */}
-          {customizingLayout && (
-            <>
-              <div className="absolute inset-0 z-15 bg-black/45 pointer-events-none" />
-              <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/15 z-15 pointer-events-none" />
-              <div className="absolute inset-x-0 top-1/2 h-px border-t border-dashed border-white/15 z-15 pointer-events-none" />
-              <ControlLayoutToolbar
-                draft={draftLayout}
-                draggingLabel={draggingLabel}
-                onChangeScale={(scale) =>
-                  setDraftLayout((prev) => ({ ...prev, scale }))
-                }
-                onChangeOpacity={(opacity) =>
-                  setDraftLayout((prev) => ({ ...prev, opacity }))
-                }
-                onReset={handleResetControlSettings}
-                onCancel={handleCancelControlSettings}
-                onSave={handleSaveControlSettings}
-              />
-            </>
-          )}
 
-          {/* OVERLAID TOUCH CONTROLS (WIDE mode, customizable via drag-and-drop) */}
+          {/* Compact MENU button at top-left corner in WIDE mode */}
           {(showGameplayHudAndControls || customizingLayout) && (
-            <>
-              {/* Compact MENU button at top-left corner */}
-              <div className="absolute top-10 left-[max(0.75rem,env(safe-area-inset-left))] z-20">
-                <CornerMenuButton
-                  onMenuPress={handleOpenMenu}
-                  dimmed={customizingLayout}
-                />
-              </div>
+            <div className="absolute top-10 left-[max(0.75rem,env(safe-area-inset-left))] z-20">
+              <CornerMenuButton
+                onMenuPress={handleOpenMenu}
+                dimmed={customizingLayout}
+              />
+            </div>
+          )}
+        </>
+      )}
 
+      {/* LAYOUT EDIT MODE SCRIM & GUIDE (Applies to ALL Map Modes) */}
+      {customizingLayout && (
+        <>
+          <div className="absolute inset-0 z-15 bg-black/45 pointer-events-none" />
+          <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/15 z-15 pointer-events-none" />
+          <div className="absolute inset-x-0 top-1/2 h-px border-t border-dashed border-white/15 z-15 pointer-events-none" />
+          <ControlLayoutToolbar
+            draft={draftLayout}
+            draggingLabel={draggingLabel}
+            onChangeScale={(scale) =>
+              setDraftLayout((prev) => ({ ...prev, scale }))
+            }
+            onChangeOpacity={(opacity) =>
+              setDraftLayout((prev) => ({ ...prev, opacity }))
+            }
+            onReset={handleResetControlSettings}
+            onCancel={handleCancelControlSettings}
+            onSave={handleSaveControlSettings}
+          />
+        </>
+      )}
+
+      {/* DRAGGABLE TOUCH CONTROLS (Applies to BOTH WIDE & COMPACT Map Modes) */}
+      {(showGameplayHudAndControls || customizingLayout) && (
+        <>
           {/* Draggable ĐẶT BOM */}
           <DraggableControlWrapper
             id="bomb"
             label="ĐẶT BOM"
             position={activeLayout.bomb}
-            defaultPositionStyle={{
-              left: 'max(0.75rem, env(safe-area-inset-left))',
-              bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
-            }}
+            defaultPositionStyle={
+              isCompactMode
+                ? isCompactLandscape
+                  ? {
+                      left: 'max(0.375rem, env(safe-area-inset-left))',
+                      bottom: 'max(0.375rem, env(safe-area-inset-bottom))',
+                    }
+                  : {
+                      left: '0.625rem',
+                      bottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+                    }
+                : {
+                    left: 'max(0.75rem, env(safe-area-inset-left))',
+                    bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+                  }
+            }
             defaultOrigin="bottom left"
             baseW={BOMB_BASE_SIZE}
             baseH={BOMB_BASE_SIZE}
             viewW={viewSize.w}
             viewH={viewSize.h}
-            scale={activeLayout.scale}
+            scale={effectiveScale}
             opacity={activeLayout.opacity}
+            safeTop={controlSafeTop}
             editing={customizingLayout}
             isActiveDrag={activeDragId === 'bomb'}
             onDragStart={setActiveDragId}
@@ -1003,19 +986,40 @@ export default function App() {
             id="detonate"
             label="KÍCH NỔ"
             position={activeLayout.detonate}
-            defaultPositionStyle={{
-              left: `calc(max(0.75rem, env(safe-area-inset-left)) + ${Math.round(
-                BOMB_BASE_SIZE * activeLayout.scale + 12
-              )}px)`,
-              bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
-            }}
+            defaultPositionStyle={
+              isCompactMode
+                ? isCompactLandscape
+                  ? {
+                      left: `calc(max(0.375rem, env(safe-area-inset-left)) + ${Math.round(
+                        ((BOMB_BASE_SIZE - DETONATE_BASE_SIZE) *
+                          effectiveScale) /
+                          2
+                      )}px)`,
+                      bottom: `calc(max(0.375rem, env(safe-area-inset-bottom)) + ${Math.round(
+                        BOMB_BASE_SIZE * effectiveScale + 8
+                      )}px)`,
+                    }
+                  : {
+                      left: `calc(0.625rem + ${Math.round(
+                        BOMB_BASE_SIZE * effectiveScale + 10
+                      )}px)`,
+                      bottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+                    }
+                : {
+                    left: `calc(max(0.75rem, env(safe-area-inset-left)) + ${Math.round(
+                      BOMB_BASE_SIZE * effectiveScale + 12
+                    )}px)`,
+                    bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+                  }
+            }
             defaultOrigin="bottom left"
             baseW={DETONATE_BASE_SIZE}
             baseH={DETONATE_BASE_SIZE}
             viewW={viewSize.w}
             viewH={viewSize.h}
-            scale={activeLayout.scale}
+            scale={effectiveScale}
             opacity={activeLayout.opacity}
+            safeTop={controlSafeTop}
             editing={customizingLayout}
             isActiveDrag={activeDragId === 'detonate'}
             onDragStart={setActiveDragId}
@@ -1035,17 +1039,30 @@ export default function App() {
             id="dpad"
             label="D-PAD"
             position={activeLayout.dpad}
-            defaultPositionStyle={{
-              right: 'max(0.75rem, env(safe-area-inset-right))',
-              bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
-            }}
+            defaultPositionStyle={
+              isCompactMode
+                ? isCompactLandscape
+                  ? {
+                      right: 'max(0.375rem, env(safe-area-inset-right))',
+                      bottom: 'max(0.375rem, env(safe-area-inset-bottom))',
+                    }
+                  : {
+                      right: '0.625rem',
+                      bottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+                    }
+                : {
+                    right: 'max(0.75rem, env(safe-area-inset-right))',
+                    bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+                  }
+            }
             defaultOrigin="bottom right"
             baseW={DPAD_BASE_SIZE}
             baseH={DPAD_BASE_SIZE}
             viewW={viewSize.w}
             viewH={viewSize.h}
-            scale={activeLayout.scale}
+            scale={effectiveScale}
             opacity={activeLayout.opacity}
+            safeTop={controlSafeTop}
             editing={customizingLayout}
             isActiveDrag={activeDragId === 'dpad'}
             onDragStart={setActiveDragId}
@@ -1057,8 +1074,6 @@ export default function App() {
               disabled={customizingLayout}
             />
           </DraggableControlWrapper>
-            </>
-          )}
         </>
       )}
 

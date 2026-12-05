@@ -23,8 +23,27 @@ export const DEFAULT_CONTROL_LAYOUT: ControlLayoutConfig = {
   opacity: 0.7,
 };
 
-const STORAGE_KEY = 'bomberman85_control_layout_v1';
+export const DEFAULT_COMPACT_CONTROL_LAYOUT: ControlLayoutConfig = {
+  dpad: null,
+  bomb: null,
+  detonate: null,
+  scale: 1.0,
+  opacity: 1.0,
+};
+
+const STORAGE_KEY_WIDE = 'bomberman85_control_layout_v1';
+const STORAGE_KEY_COMPACT = 'bomberman85_control_layout_compact_v1';
 const MAP_MODE_KEY = 'bomberman85_map_mode_v1';
+
+export function getDefaultControlLayout(mode: MapMode = 'WIDE'): ControlLayoutConfig {
+  return mode === 'COMPACT'
+    ? { ...DEFAULT_COMPACT_CONTROL_LAYOUT }
+    : { ...DEFAULT_CONTROL_LAYOUT };
+}
+
+function getLayoutStorageKey(mode: MapMode): string {
+  return mode === 'COMPACT' ? STORAGE_KEY_COMPACT : STORAGE_KEY_WIDE;
+}
 
 export function loadMapMode(): MapMode {
   try {
@@ -54,23 +73,24 @@ function sanitizePoint(val: unknown): NormalizedPoint | null {
   };
 }
 
-export function loadControlLayout(): ControlLayoutConfig {
+export function loadControlLayout(mode: MapMode = 'WIDE'): ControlLayoutConfig {
+  const fallback = getDefaultControlLayout(mode);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CONTROL_LAYOUT };
+    const raw = localStorage.getItem(getLayoutStorageKey(mode));
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const scale =
       typeof parsed.scale === 'number' &&
       parsed.scale >= 0.75 &&
       parsed.scale <= 1.3
         ? parsed.scale
-        : 1.0;
+        : fallback.scale;
     const opacity =
       typeof parsed.opacity === 'number' &&
       parsed.opacity >= 0.4 &&
       parsed.opacity <= 1.0
         ? parsed.opacity
-        : 0.7;
+        : fallback.opacity;
 
     return {
       dpad: sanitizePoint(parsed.dpad),
@@ -80,13 +100,16 @@ export function loadControlLayout(): ControlLayoutConfig {
       opacity,
     };
   } catch {
-    return { ...DEFAULT_CONTROL_LAYOUT };
+    return fallback;
   }
 }
 
-export function saveControlLayout(config: ControlLayoutConfig): void {
+export function saveControlLayout(
+  config: ControlLayoutConfig,
+  mode: MapMode = 'WIDE'
+): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(getLayoutStorageKey(mode), JSON.stringify(config));
   } catch {
     // ignore storage errors
   }
@@ -97,13 +120,13 @@ export function getControlBounds(
   viewH: number,
   baseW: number,
   baseH: number,
-  scale: number
+  scale: number,
+  safeTop = 40
 ) {
   const halfW = (baseW * scale) / 2;
   const halfH = (baseH * scale) / 2;
-  const safeSide = 10;
-  const safeTop = 40; // keeps below 32px top HUD bar
-  const safeBottom = 10;
+  const safeSide = 8;
+  const safeBottom = 8;
 
   const minCx = safeSide + halfW;
   const maxCx = Math.max(minCx, viewW - safeSide - halfW);
@@ -119,14 +142,16 @@ export function resolveControlCenter(
   viewH: number,
   baseW: number,
   baseH: number,
-  scale: number
+  scale: number,
+  safeTop = 40
 ): { cx: number; cy: number } {
   const { minCx, maxCx, minCy, maxCy } = getControlBounds(
     viewW,
     viewH,
     baseW,
     baseH,
-    scale
+    scale,
+    safeTop
   );
   return {
     cx: minCx + point.nx * (maxCx - minCx),

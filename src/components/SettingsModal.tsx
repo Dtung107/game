@@ -36,6 +36,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { label: '50%', value: 0.5 },
     { label: '70%', value: 0.7 },
     { label: '90%', value: 0.9 },
+    { label: '100%', value: 1.0 },
   ];
 
   return (
@@ -154,49 +155,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {mapMode === 'WIDE' && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-300 font-medium">Độ mờ:</span>
-                <div className="flex items-center gap-1 rounded-lg bg-black/40 p-0.5">
-                  {opacityOptions.map((opt) => {
-                    const active =
-                      Math.abs(controlLayout.opacity - opt.value) < 0.05;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        onClick={() => onChangeOpacity(opt.value)}
-                        className={`rounded-md px-2.5 py-1 font-mono-arcade font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-300 font-medium">Độ mờ:</span>
+              <div className="flex items-center gap-1 rounded-lg bg-black/40 p-0.5">
+                {opacityOptions.map((opt) => {
+                  const active =
+                    Math.abs(controlLayout.opacity - opt.value) < 0.05;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => onChangeOpacity(opt.value)}
+                      className={`rounded-md px-2.5 py-1 font-mono-arcade font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+            </div>
           </div>
 
           <button
             type="button"
             onClick={onOpenDragEditor}
-            disabled={mapMode === 'COMPACT'}
-            className={`mt-3 flex w-full items-center justify-center gap-2 rounded-lg border py-2.5 text-xs sm:text-sm font-semibold transition-colors ${
-              mapMode === 'COMPACT'
-                ? 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
-                : 'border-amber-400/40 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 cursor-pointer'
-            }`}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/15 hover:bg-amber-400/25 py-2.5 text-xs sm:text-sm font-semibold text-amber-200 transition-colors cursor-pointer"
           >
             <Move className="w-4 h-4" />
-            <span>
-              {mapMode === 'COMPACT'
-                ? 'Kéo thả vị trí phím (chỉ dùng cho Bản đồ Rộng)'
-                : 'Tùy chỉnh vị trí phím bấm (Kéo thả)'}
-            </span>
+            <span>Kéo thả vị trí phím</span>
           </button>
         </div>
 
