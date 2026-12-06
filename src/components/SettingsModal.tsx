@@ -1,13 +1,26 @@
 import React from 'react';
-import { Maximize2, Minimize2, Move, SlidersHorizontal, X } from 'lucide-react';
+import {
+  Gauge,
+  Maximize2,
+  Minimize2,
+  Move,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { ControlLayoutConfig } from '../game/controlLayout';
-import { MapMode } from '../game/types';
+import {
+  DIFFICULTY_CONFIG,
+  DifficultyLevel,
+  MapMode,
+} from '../game/types';
 
 interface SettingsModalProps {
   open: boolean;
   mapMode: MapMode;
+  difficulty: DifficultyLevel;
   controlLayout: ControlLayoutConfig;
   onSelectMapMode: (mode: MapMode) => void;
+  onSelectDifficulty: (level: DifficultyLevel) => void;
   onChangeScale: (scale: number) => void;
   onChangeOpacity: (opacity: number) => void;
   onOpenDragEditor: () => void;
@@ -17,14 +30,18 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   mapMode,
+  difficulty,
   controlLayout,
   onSelectMapMode,
+  onSelectDifficulty,
   onChangeScale,
   onChangeOpacity,
   onOpenDragEditor,
   onClose,
 }) => {
   if (!open) return null;
+
+  const difficultyLevels: DifficultyLevel[] = ['EASY', 'NORMAL', 'HARD'];
 
   const scaleOptions = [
     { label: 'Nhỏ', value: 0.85 },
@@ -125,7 +142,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* 2. Touch Controls Size, Opacity & Position */}
+        {/* 2. Difficulty Selection */}
+        <div className="mt-4 pt-3.5 border-t border-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-xs font-arcade font-bold tracking-wider text-rose-300">
+              <Gauge className="w-4 h-4 text-rose-300 shrink-0" />
+              ĐỘ KHÓ (DIFFICULTY)
+            </p>
+            <span className="text-[11px] text-slate-400">
+              {DIFFICULTY_CONFIG[difficulty].description}
+            </span>
+          </div>
+
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {difficultyLevels.map((level) => {
+              const preset = DIFFICULTY_CONFIG[level];
+              const active = difficulty === level;
+              const activeClass =
+                level === 'EASY'
+                  ? 'border-emerald-400 bg-emerald-500/15 text-emerald-200 shadow-md'
+                  : level === 'HARD'
+                    ? 'border-rose-400 bg-rose-500/15 text-rose-200 shadow-md'
+                    : 'border-amber-400 bg-amber-400/15 text-amber-200 shadow-md';
+
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => onSelectDifficulty(level)}
+                  className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                    active
+                      ? activeClass
+                      : 'border-white/15 bg-[#0D140F] text-slate-200 hover:border-white/30'
+                  }`}
+                >
+                  <span className="font-arcade text-xs sm:text-sm font-bold">
+                    {preset.label}
+                  </span>
+                  <span className="mt-0.5 text-[11px] opacity-85">
+                    {preset.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3. Touch Controls Size, Opacity & Position */}
         <div className="mt-4 pt-3.5 border-t border-white/10">
           <p className="text-xs font-arcade font-bold tracking-wider text-sky-300">
             PHÍM ĐIỀU KHIỂN CẢM ỨNG

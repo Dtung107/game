@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Flame,
+  FolderOpen,
   Footprints,
   Heart,
   LogOut,
   Menu,
   Play,
   RotateCcw,
+  Save,
   Shield,
   SlidersHorizontal,
   Smartphone,
@@ -35,18 +38,23 @@ import {
   NormalizedPoint,
   getDefaultControlLayout,
   loadControlLayout,
+  loadDifficulty,
   loadMapMode,
   saveControlLayout,
+  saveDifficulty,
   saveMapMode,
 } from './game/controlLayout';
 import { BombermanEngine } from './game/engine';
 import {
   COMPACT_GRID_COLS,
+  DIFFICULTY_CONFIG,
+  DifficultyLevel,
   Direction,
   GRID_ROWS,
   HudSnapshot,
   MapMode,
   STAGE_TIME_SECONDS,
+  SavedGameState,
 } from './game/types';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
@@ -61,6 +69,7 @@ declare global {
 const INITIAL_HUD: HudSnapshot = {
   status: 'TITLE',
   mapMode: 'WIDE',
+  difficulty: 'NORMAL',
   stage: 1,
   isBonusStage: false,
   score: 0,
@@ -74,6 +83,8 @@ const INITIAL_HUD: HudSnapshot = {
   hasWallPass: false,
   hasBombPass: false,
   hasFlamePass: false,
+  hasSpeedBoot: false,
+  hasPierceBomb: false,
   mysteryTime: 0,
   enemiesRemaining: 7,
   doorUnlocked: false,
@@ -99,14 +110,27 @@ export default function App() {
 
   const [mapMode, setMapMode] = useState<MapMode>(() => loadMapMode());
   const mapModeRef = useRef<MapMode>(mapMode);
-  const [hud, setHud] = useState<HudSnapshot>(() => ({
-    ...INITIAL_HUD,
-    mapMode: loadMapMode(),
-  }));
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>(() =>
+    loadDifficulty()
+  );
+  const difficultyRef = useRef<DifficultyLevel>(difficulty);
+  const [hud, setHud] = useState<HudSnapshot>(() => {
+    const initialDifficulty = loadDifficulty();
+    return {
+      ...INITIAL_HUD,
+      mapMode: loadMapMode(),
+      difficulty: initialDifficulty,
+      timeLeft: DIFFICULTY_CONFIG[initialDifficulty].stageTimeSeconds,
+    };
+  });
   const [muted, setMuted] = useState<boolean>(() => retroAudio.isMuted());
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [showInstallModal, setShowInstallModal] = useState<boolean>(false);
+  const [savedGame, setSavedGame] = useState<SavedGameState | null>(() =>
+    BombermanEngine.loadSavedGame()
+  );
+  const [saveConfirmStage, setSaveConfirmStage] = useState<number | null>(null);
   const [viewSize, setViewSize] = useState<{ w: number; h: number }>(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 800,
     h: typeof window !== 'undefined' ? window.innerHeight : 400,
@@ -128,19 +152,43 @@ export default function App() {
 
   const handleStartGame = useCallback(() => {
     setMenuOpen(false);
+    setSaveConfirmStage(null);
     engineRef.current?.startNewGame();
   }, []);
+
+  const handleRestartCurrentStage = useCallback(() => {
+    setMenuOpen(false);
+    setSaveConfirmStage(null);
+    engineRef.current?.restartCurrentStage();
+  }, []);
+
+  const handleSaveCurrentGame = useCallback(() => {
+    const saved = engineRef.current?.saveCurrentStage();
+    if (saved) {
+      setSavedGame(saved);
+      setSaveConfirmStage(saved.stage);
+    }
+  }, []);
+
+  const handleResumeSavedGame = useCallback(() => {
+    setMenuOpen(false);
+    setSaveConfirmStage(null);
+    engineRef.current?.resumeSavedGame(savedGame);
+  }, [savedGame]);
 
   const handleOpenMenu = useCallback(() => {
     const status = engineRef.current?.getStatus();
     if (status === 'PLAYING') {
       engineRef.current?.togglePause();
     }
+    setSaveConfirmStage(null);
+    setSavedGame(BombermanEngine.loadSavedGame());
     setMenuOpen(true);
   }, []);
 
   const handleCloseMenu = useCallback(() => {
     setMenuOpen(false);
+    setSaveConfirmStage(null);
     if (engineRef.current?.getStatus() === 'PAUSED') {
       engineRef.current.togglePause();
     }
@@ -211,6 +259,13 @@ export default function App() {
     setControlLayout(nextLayout);
     setDraftLayout(nextLayout);
     engineRef.current?.setMapMode(mode);
+  }, []);
+
+  const handleSelectDifficulty = useCallback((level: DifficultyLevel) => {
+    saveDifficulty(level);
+    difficultyRef.current = level;
+    setDifficulty(level);
+    engineRef.current?.setDifficulty(level);
   }, []);
 
   const handleSettingsScaleChange = useCallback(
@@ -360,9 +415,13 @@ export default function App() {
 
   // Initialize game engine & 60fps loop once
   useEffect(() => {
-    const engine = new BombermanEngine((snapshot) => {
-      setHud(snapshot);
-    }, mapModeRef.current);
+    const engine = new BombermanEngine(
+      (snapshot) => {
+        setHud(snapshot);
+      },
+      mapModeRef.current,
+      difficultyRef.current
+    );
     engineRef.current = engine;
 
     let rafId = 0;
@@ -638,12 +697,30 @@ export default function App() {
             </span>
           )}
 
+          {hud.hasSpeedBoot && (
+            <span
+              title="Giày tăng tốc"
+              className="px-1 rounded bg-amber-500/35 text-amber-200 font-arcade text-[9px] font-bold"
+            >
+              GIÀY
+            </span>
+          )}
+
           {hud.hasBombPass && (
             <span
               title="Đi xuyên bom"
               className="px-1 rounded bg-cyan-500/35 text-cyan-200 font-arcade text-[9px] font-bold"
             >
               BOM
+            </span>
+          )}
+
+          {hud.hasPierceBomb && (
+            <span
+              title="Bom xuyên tường"
+              className="px-1 rounded bg-rose-500/35 text-rose-200 font-arcade text-[9px] font-bold"
+            >
+              X.TƯỜNG
             </span>
           )}
 
@@ -802,13 +879,25 @@ export default function App() {
                           GẠCH
                         </span>
                       )}
+                      {hud.hasSpeedBoot && (
+                        <span className="px-1 rounded bg-amber-500/35 text-amber-200 font-arcade text-[8px] font-bold">
+                          GIÀY
+                        </span>
+                      )}
                       {hud.hasBombPass && (
                         <span className="px-1 rounded bg-cyan-500/35 text-cyan-200 font-arcade text-[8px] font-bold">
                           BOM
                         </span>
                       )}
+                      {hud.hasPierceBomb && (
+                        <span className="px-1 rounded bg-rose-500/35 text-rose-200 font-arcade text-[8px] font-bold">
+                          X.TƯỜNG
+                        </span>
+                      )}
                       {hud.hasFlamePass && (
-                        <Shield className="w-3 h-3 text-blue-400 fill-blue-400/40" />
+                        <span className="w-3 h-3 text-blue-400 fill-blue-400/40 inline-flex items-center">
+                          <Shield className="w-3 h-3 text-blue-400 fill-blue-400/40" />
+                        </span>
                       )}
                       {hud.mysteryTime > 0 && (
                         <span className="flex items-center gap-0.5 text-pink-300 font-bold animate-pulse">
@@ -1111,16 +1200,27 @@ export default function App() {
             <p className="mt-1.5 max-w-sm text-xs sm:text-sm text-slate-200 leading-relaxed">
               {isCompactMode
                 ? 'Chế độ Bản đồ Gọn 19×13 tràn viền trên-dưới · Hiển thị trọn bản đồ · Nút bấm nằm ngoài khung game.'
-                : 'Phiên bản NES 31×13 cuộn ngang chuẩn gốc · 8 vật phẩm · Quái vật & Màn Thưởng mỗi 5 màn.'}
+                : 'Phiên bản NES 31×13 cuộn ngang chuẩn gốc · 10 vật phẩm · Quái vật & Màn Thưởng mỗi 5 màn.'}
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              {savedGame && (
+                <button
+                  type="button"
+                  onClick={handleResumeSavedGame}
+                  className="flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:translate-y-0.5 px-5 py-2.5 font-arcade text-sm sm:text-base font-bold text-slate-950 shadow-[0_4px_0_#047857] transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  TIẾP TỤC MÀN {savedGame.stage}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleStartGame}
                 className="rounded-lg bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 px-6 py-2.5 font-arcade text-sm sm:text-base font-bold text-slate-950 shadow-[0_4px_0_#B45309] transition-all cursor-pointer whitespace-nowrap"
               >
-                BẮT ĐẦU CHƠI
+                {savedGame ? 'CHƠI TỪ ĐẦU' : 'BẮT ĐẦU CHƠI'}
               </button>
 
               {isInstallable && !isInstalled ? (
@@ -1193,20 +1293,20 @@ export default function App() {
           aria-modal="true"
           aria-label="Menu trò chơi"
         >
-          <div className="w-full max-w-xs rounded-xl bg-[#131C16] border border-white/15 p-4 sm:p-5 text-center shadow-2xl">
+          <div className="w-full max-w-sm max-h-[94dvh] overflow-y-auto rounded-xl bg-[#131C16] border border-white/15 p-4 text-center shadow-2xl">
             <div className="flex items-center justify-center gap-2">
               <Menu className="w-5 h-5 text-amber-300" />
-              <h2 className="font-arcade text-xl sm:text-2xl font-bold text-white">
+              <h2 className="font-arcade text-lg sm:text-xl font-bold text-white">
                 MENU GAME
               </h2>
             </div>
 
-            <p className="mt-1.5 font-mono-arcade text-xs text-slate-300">
+            <p className="mt-1 font-mono-arcade text-xs text-slate-300">
               {hud.isBonusStage ? 'Bonus' : `Màn ${hud.stage}`} · Điểm {hud.score} · Mạng{' '}
               {hud.lives} · {isCompactMode ? 'Gọn 19×13' : 'Rộng 31×13'}
             </p>
 
-            <div className="mt-4 flex flex-col gap-2">
+            <div className="mt-3 flex flex-col gap-2">
               <button
                 type="button"
                 onClick={handleCloseMenu}
@@ -1216,49 +1316,103 @@ export default function App() {
                 Tiếp tục
               </button>
 
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
-              >
-                {muted ? (
-                  <>
-                    <VolumeX className="w-4 h-4 text-rose-400" />
-                    <span>Âm thanh: Đang tắt (Bật)</span>
-                  </>
-                ) : (
-                  <>
-                    <Volume2 className="w-4 h-4 text-emerald-400" />
-                    <span>Âm thanh: Đang bật (Tắt)</span>
-                  </>
-                )}
-              </button>
+              {hud.status !== 'TITLE' && (
+                <div
+                  className={`grid gap-2 ${
+                    savedGame ? 'grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentGame}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 px-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                      saveConfirmStage === hud.stage
+                        ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                        : 'border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200'
+                    }`}
+                  >
+                    {saveConfirmStage === hud.stage ? (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>Đã lưu Màn {hud.stage}!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4 shrink-0" />
+                        <span>Lưu (Màn {hud.stage})</span>
+                      </>
+                    )}
+                  </button>
 
-              <button
-                type="button"
-                onClick={handleOpenSettings}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-2.5 text-sm font-semibold text-amber-200 transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="w-4 h-4 text-amber-300" />
-                <span>Cài đặt (Bản đồ &amp; Phím)</span>
-              </button>
+                  {savedGame && (
+                    <button
+                      type="button"
+                      onClick={handleResumeSavedGame}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 py-2 px-2 text-xs sm:text-sm font-semibold text-sky-200 transition-colors cursor-pointer"
+                    >
+                      <FolderOpen className="w-4 h-4 shrink-0" />
+                      <span>Mở lưu (Màn {savedGame.stage})</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {hud.status !== 'TITLE' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRestartCurrentStage}
+                    className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 py-2 px-2 text-xs sm:text-sm font-semibold text-slate-100 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chơi lại Màn {hud.stage}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartGame}
+                    className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 py-2 px-2 text-xs sm:text-sm font-semibold text-slate-100 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chơi lại từ đầu</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleStartGame}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-2.5 text-sm font-semibold text-slate-100 transition-colors cursor-pointer"
+                  onClick={handleToggleMute}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 py-2 px-2 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="w-4 h-4" />
-                  Chơi lại từ đầu
+                  {muted ? (
+                    <>
+                      <VolumeX className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>Âm thanh: Tắt</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Âm thanh: Bật</span>
+                    </>
+                  )}
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={handleOpenSettings}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 py-2 px-2 text-xs sm:text-sm font-semibold text-amber-200 transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>Cài đặt</span>
+                </button>
+              </div>
 
               {hud.status !== 'TITLE' && window.AndroidHost?.exitApp && (
                 <button
                   type="button"
                   onClick={handleReturnToTitle}
-                  className="w-full rounded-lg bg-white/10 hover:bg-white/15 py-2.5 text-sm font-semibold text-slate-200 transition-colors cursor-pointer"
+                  className="w-full rounded-lg bg-white/10 hover:bg-white/15 py-2 text-xs sm:text-sm font-semibold text-slate-200 transition-colors cursor-pointer"
                 >
                   Màn hình chính
                 </button>
@@ -1267,7 +1421,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExitGame}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 py-2.5 text-sm font-bold text-rose-300 transition-colors cursor-pointer"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 py-2 text-xs sm:text-sm font-bold text-rose-300 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 Thoát game
@@ -1327,11 +1481,19 @@ export default function App() {
             <div className="mt-4 flex flex-col gap-2">
               <button
                 type="button"
-                onClick={handleStartGame}
+                onClick={handleRestartCurrentStage}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-400 hover:bg-amber-300 py-2.5 font-arcade text-sm font-bold text-slate-950 shadow-[0_4px_0_#B45309] transition-all cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                CHƠI LẠI
+                CHƠI LẠI MÀN {hud.stage}
+              </button>
+              <button
+                type="button"
+                onClick={handleStartGame}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-2 text-sm font-semibold text-slate-100 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Chơi lại từ đầu (Màn 1)
               </button>
               <button
                 type="button"
@@ -1348,8 +1510,10 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         mapMode={mapMode}
+        difficulty={difficulty}
         controlLayout={controlLayout}
         onSelectMapMode={handleSelectMapMode}
+        onSelectDifficulty={handleSelectDifficulty}
         onChangeScale={handleSettingsScaleChange}
         onChangeOpacity={handleSettingsOpacityChange}
         onOpenDragEditor={handleOpenControlSettings}

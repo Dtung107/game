@@ -1,4 +1,4 @@
-import { MapMode } from './types';
+import { DifficultyLevel, MapMode } from './types';
 
 export type ControlId = 'dpad' | 'bomb' | 'detonate';
 
@@ -34,6 +34,7 @@ export const DEFAULT_COMPACT_CONTROL_LAYOUT: ControlLayoutConfig = {
 const STORAGE_KEY_WIDE = 'bomberman85_control_layout_v1';
 const STORAGE_KEY_COMPACT = 'bomberman85_control_layout_compact_v1';
 const MAP_MODE_KEY = 'bomberman85_map_mode_v1';
+const DIFFICULTY_KEY = 'bomberman85_difficulty_v1';
 
 export function getDefaultControlLayout(mode: MapMode = 'WIDE'): ControlLayoutConfig {
   return mode === 'COMPACT'
@@ -57,6 +58,26 @@ export function loadMapMode(): MapMode {
 export function saveMapMode(mode: MapMode): void {
   try {
     localStorage.setItem(MAP_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadDifficulty(): DifficultyLevel {
+  try {
+    const raw = localStorage.getItem(DIFFICULTY_KEY);
+    if (raw === 'EASY' || raw === 'HARD' || raw === 'NORMAL') {
+      return raw;
+    }
+    return 'NORMAL';
+  } catch {
+    return 'NORMAL';
+  }
+}
+
+export function saveDifficulty(level: DifficultyLevel): void {
+  try {
+    localStorage.setItem(DIFFICULTY_KEY, level);
   } catch {
     // ignore storage errors
   }

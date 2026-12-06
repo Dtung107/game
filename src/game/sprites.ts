@@ -182,6 +182,18 @@ export function drawPowerUp(
       px(ctx, x + 19, y + 14, 5, 2, '#FEF08A');
       break;
 
+    case 'SPEED_BOOT':
+      // Turbo Speed Boot: crimson-gold winged racing boot
+      px(ctx, x + 8, y + 19, 16, 4, '#F59E0B');
+      px(ctx, x + 9, y + 20, 14, 2, '#FEF08A');
+      px(ctx, x + 9, y + 13, 8, 6, '#DC2626');
+      px(ctx, x + 10, y + 8, 6, 5, '#EF4444');
+      px(ctx, x + 10, y + 8, 6, 2, '#FDE047');
+      px(ctx, x + 17, y + 9, 6, 3, '#F8FAFC');
+      px(ctx, x + 19, y + 12, 5, 3, '#FACC15');
+      px(ctx, x + 21, y + 15, 3, 2, '#F97316');
+      break;
+
     case 'REMOTE':
       px(ctx, x + 19, y + 7, 2, 6, '#94A3B8');
       px(ctx, x + 18, y + 6, 4, 2, '#EF4444');
@@ -205,6 +217,18 @@ export function drawPowerUp(
       px(ctx, x + 12, y + 13, 8, 8, '#38BDF8');
       px(ctx, x + 14, y + 15, 4, 4, '#020617');
       px(ctx, x + 15, y + 8, 2, 3, '#FACC15');
+      break;
+
+    case 'PIERCE_BOMB':
+      // Wall-piercing bomb: glowing crimson/orange bomb blasting through brick
+      px(ctx, x + 8, y + 10, 16, 12, '#7C2D12');
+      px(ctx, x + 8, y + 15, 16, 2, '#451A03');
+      px(ctx, x + 11, y + 12, 10, 10, '#020617');
+      px(ctx, x + 13, y + 14, 6, 6, '#F97316');
+      px(ctx, x + 15, y + 15, 2, 4, '#FEF08A');
+      px(ctx, x + 8, y + 15, 4, 2, '#FACC15');
+      px(ctx, x + 20, y + 15, 4, 2, '#FACC15');
+      px(ctx, x + 15, y + 8, 2, 4, '#EF4444');
       break;
 
     case 'FLAME_PASS':
@@ -234,13 +258,19 @@ export function drawBomb(ctx: CanvasRenderingContext2D, bomb: Bomb, time: number
   const r = 10 + throb;
 
   px(ctx, cx - 9, cy + 8, 18, 4, 'rgba(0,0,0,0.35)');
-  const bodyColor = urgent && throb ? '#331616' : '#111827';
+  const bodyColor = bomb.pierceWalls
+    ? urgent && throb
+      ? '#7F1D1D'
+      : '#450A0A'
+    : urgent && throb
+      ? '#331616'
+      : '#111827';
   px(ctx, cx - r + 2, cy - r + 2, (r - 2) * 2, (r - 2) * 2, bodyColor);
   px(ctx, cx - r, cy - r + 4, r * 2, (r - 4) * 2, bodyColor);
   px(ctx, cx - r + 4, cy - r, (r - 4) * 2, r * 2, bodyColor);
 
-  px(ctx, cx - 6, cy - 5, 4, 3, '#64748B');
-  px(ctx, cx - 7, cy - 3, 2, 4, '#CBD5E1');
+  px(ctx, cx - 6, cy - 5, 4, 3, bomb.pierceWalls ? '#F97316' : '#64748B');
+  px(ctx, cx - 7, cy - 3, 2, 4, bomb.pierceWalls ? '#FACC15' : '#CBD5E1');
   px(ctx, cx - 3, cy - r - 2, 6, 3, '#64748B');
   px(ctx, cx, cy - r - 5, 3, 3, '#D97706');
 
@@ -333,8 +363,13 @@ export function drawPlayer(
   }
 
   px(ctx, cx - 8, cy + 10, 16, 4, 'rgba(0,0,0,0.35)');
-  px(ctx, cx - 7, cy + leftFootY, 5, 4, '#EC4899');
-  px(ctx, cx + 2, cy + rightFootY, 5, 4, '#EC4899');
+  const bootColor = player.hasSpeedBoot ? '#F59E0B' : '#EC4899';
+  px(ctx, cx - 7, cy + leftFootY, 5, 4, bootColor);
+  px(ctx, cx + 2, cy + rightFootY, 5, 4, bootColor);
+  if (player.hasSpeedBoot) {
+    px(ctx, cx - 7, cy + leftFootY + 2, 5, 2, '#FEF08A');
+    px(ctx, cx + 2, cy + rightFootY + 2, 5, 2, '#FEF08A');
+  }
 
   px(ctx, cx - 7, cy + 1 + bob, 14, 9, '#1D4ED8');
   px(ctx, cx - 5, cy + 2 + bob, 10, 6, '#F8FAFC');

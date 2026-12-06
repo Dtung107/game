@@ -12,6 +12,40 @@ export const BONUS_TIME_SECONDS = 35;
 
 export type MapMode = 'WIDE' | 'COMPACT';
 
+export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
+
+export interface DifficultyPreset {
+  enemySpeedMultiplier: number;
+  stageTimeSeconds: number;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const DIFFICULTY_CONFIG: Record<DifficultyLevel, DifficultyPreset> = {
+  EASY: {
+    enemySpeedMultiplier: 0.78,
+    stageTimeSeconds: 260,
+    label: 'Dễ (Easy)',
+    badge: '260s · Quái chậm',
+    description: 'Quái chậm hơn 22%, thời gian màn 260 giây.',
+  },
+  NORMAL: {
+    enemySpeedMultiplier: 1.0,
+    stageTimeSeconds: 200,
+    label: 'Thường (Normal)',
+    badge: '200s · Chuẩn NES',
+    description: 'Chuẩn NES 1985: tốc độ quái 100%, thời gian 200 giây.',
+  },
+  HARD: {
+    enemySpeedMultiplier: 1.28,
+    stageTimeSeconds: 150,
+    label: 'Khó (Hard)',
+    badge: '150s · Quái nhanh',
+    description: 'Quái nhanh hơn 28%, thời gian màn 150 giây.',
+  },
+};
+
 export type GameStatus =
   | 'TITLE'
   | 'STAGE_INTRO'
@@ -32,9 +66,11 @@ export type PowerUpType =
   | 'BOMB_UP'
   | 'FIRE_UP'
   | 'SPEED_UP'
+  | 'SPEED_BOOT'
   | 'REMOTE'
   | 'WALL_PASS'
   | 'BOMB_PASS'
+  | 'PIERCE_BOMB'
   | 'FLAME_PASS'
   | 'MYSTERY';
 
@@ -75,6 +111,8 @@ export interface Player {
   hasWallPass: boolean;
   hasBombPass: boolean;
   hasFlamePass: boolean;
+  hasSpeedBoot: boolean;
+  hasPierceBomb: boolean;
   mysteryTimer: number;
   lives: number;
   alive: boolean;
@@ -90,6 +128,7 @@ export interface Bomb {
   timer: number;
   range: number;
   pulsePhase: number;
+  pierceWalls?: boolean;
 }
 
 export interface FlameTile {
@@ -162,6 +201,7 @@ export interface InputState {
 export interface HudSnapshot {
   status: GameStatus;
   mapMode: MapMode;
+  difficulty: DifficultyLevel;
   stage: number;
   isBonusStage: boolean;
   score: number;
@@ -175,10 +215,30 @@ export interface HudSnapshot {
   hasWallPass: boolean;
   hasBombPass: boolean;
   hasFlamePass: boolean;
+  hasSpeedBoot: boolean;
+  hasPierceBomb: boolean;
   mysteryTime: number;
   enemiesRemaining: number;
   doorUnlocked: boolean;
   timeLeft: number;
   pontanActive: boolean;
   stageClearBonus: number;
+}
+
+export interface SavedGameState {
+  stage: number;
+  isBonusStage: boolean;
+  pendingBonusStage: boolean;
+  score: number;
+  lives: number;
+  maxBombs: number;
+  fireRange: number;
+  speed: number;
+  hasRemote: boolean;
+  hasWallPass: boolean;
+  hasBombPass: boolean;
+  hasFlamePass: boolean;
+  hasSpeedBoot?: boolean;
+  hasPierceBomb?: boolean;
+  savedAt: number;
 }

@@ -6,6 +6,8 @@ import {
   Bomb,
   BrickBreakAnim,
   COMPACT_GRID_COLS,
+  DIFFICULTY_CONFIG,
+  DifficultyLevel,
   Direction,
   Enemy,
   EnemyType,
@@ -25,12 +27,14 @@ import {
   PowerUpType,
   RevealedItem,
   STAGE_TIME_SECONDS,
+  SavedGameState,
   TILE_SIZE,
   TileType,
   WIDE_GRID_COLS,
 } from './types';
 
 const HIGH_SCORE_KEY = 'bomberman85_highscore';
+const SAVED_GAME_KEY = 'bomberman85_saved_game_v1';
 
 const DIR_DELTAS: Record<Direction, { dc: number; dr: number }> = {
   up: { dc: 0, dr: -1 },
@@ -44,6 +48,7 @@ const ALL_DIRS: Direction[] = ['up', 'down', 'left', 'right'];
 export class BombermanEngine {
   private status: GameStatus = 'TITLE';
   private mapMode: MapMode = 'WIDE';
+  private difficulty: DifficultyLevel = 'NORMAL';
   private stage: number = 1;
   private isBonusStage: boolean = false;
   private pendingBonusStage: boolean = false;
@@ -52,6 +57,7 @@ export class BombermanEngine {
   private timeLeft: number = STAGE_TIME_SECONDS;
   private stageClearBonus: number = 0;
   private pontanActive: boolean = false;
+  private stageStartSnapshot: SavedGameState | null = null;
 
   private grid: TileType[][] = [];
   private hiddenCells: Map<string, HiddenCell> = new Map();
@@ -87,6 +93,10 @@ export class BombermanEngine {
   private lastCamW: number = 528;
   private lastCamH: number = 297;
 
+  // Track previous input axes for responsive dual-key cornering
+  private prevInputDx: number = 0;
+  private prevInputDy: number = 0;
+
   // Demo attract mode timer for Title screen
   private demoTimer: number = 0;
 
@@ -95,10 +105,12 @@ export class BombermanEngine {
 
   constructor(
     onHudChange: (hud: HudSnapshot) => void,
-    initialMapMode: MapMode = 'WIDE'
+    initialMapMode: MapMode = 'WIDE',
+    initialDifficulty: DifficultyLevel = 'NORMAL'
   ) {
     this.onHudChange = onHudChange;
     this.mapMode = initialMapMode;
+    this.difficulty = initialDifficulty;
     try {
       const saved = localStorage.getItem(HIGH_SCORE_KEY);
       if (saved) this.highScore = Math.max(0, parseInt(saved, 10) || 0);
@@ -140,6 +152,39 @@ export class BombermanEngine {
     this.pushHud(true);
   }
 
+  public getDifficulty(): DifficultyLevel {
+    return this.difficulty;
+  }
+
+  public setDifficulty(level: DifficultyLevel): void {
+    if (this.difficulty === level) return;
+    const prevPreset = DIFFICULTY_CONFIG[this.difficulty];
+    const nextPreset = DIFFICULTY_CONFIG[level];
+    this.difficulty = level;
+
+    // Rescale active enemies' speed immediately so mid-stage changes take effect right away
+    const ratio = nextPreset.enemySpeedMultiplier / prevPreset.enemySpeedMultiplier;
+    for (const enemy of this.enemies) {
+      enemy.speed = Math.max(24, Math.round(enemy.speed * ratio));
+    }
+
+    // Adjust remaining stage timer proportionally if not in bonus or Pontan overtime
+    if (!this.isBonusStage) {
+      if (this.status === 'TITLE' || this.status === 'STAGE_INTRO') {
+        this.timeLeft = nextPreset.stageTimeSeconds;
+      } else if (!this.pontanActive && this.timeLeft > 0) {
+        const timeRatio =
+          nextPreset.stageTimeSeconds / prevPreset.stageTimeSeconds;
+        this.timeLeft = Math.min(
+          nextPreset.stageTimeSeconds,
+          Math.max(1, Math.round(this.timeLeft * timeRatio))
+        );
+      }
+    }
+
+    this.pushHud(true);
+  }
+
   private createFreshPlayer(): Player {
     return {
       x: 1.5 * TILE_SIZE,
@@ -155,6 +200,8 @@ export class BombermanEngine {
       hasWallPass: false,
       hasBombPass: false,
       hasFlamePass: false,
+      hasSpeedBoot: false,
+      hasPierceBomb: false,
       mysteryTimer: 0,
       lives: 3,
       alive: true,
@@ -203,10 +250,172 @@ export class BombermanEngine {
     }
   }
 
+  public restartCurrentStage(): void {
+    retroAudio.unlock();
+    const snap = this.stageStartSnapshot;
+    const targetStage = snap ? snap.stage : Math.max(1, this.stage);
+    const targetBonus = snap ? snap.isBonusStage : this.isBonusStage;
+    this.stage = targetStage;
+    this.isBonusStage = targetBonus;
+    this.pendingBonusStage = snap ? snap.pendingBonusStage : this.pendingBonusStage;
+    this.score = snap ? snap.score : this.score;
+
+    const fresh = this.createFreshPlayer();
+    if (snap) {
+      fresh.maxBombs = snap.maxBombs;
+      fresh.fireRange = snap.fireRange;
+      fresh.speed = snap.speed;
+      fresh.hasRemote = snap.hasRemote;
+      fresh.hasWallPass = snap.hasWallPass;
+      fresh.hasBombPass = snap.hasBombPass;
+      fresh.hasFlamePass = snap.hasFlamePass;
+      fresh.hasSpeedBoot = Boolean(snap.hasSpeedBoot);
+      fresh.hasPierceBomb = Boolean(snap.hasPierceBomb);
+    } else {
+      fresh.maxBombs = this.player.maxBombs;
+      fresh.fireRange = this.player.fireRange;
+      fresh.speed = this.player.speed;
+      fresh.hasRemote = this.player.hasRemote;
+      fresh.hasWallPass = this.player.hasWallPass;
+      fresh.hasBombPass = this.player.hasBombPass;
+      fresh.hasFlamePass = this.player.hasFlamePass;
+      fresh.hasSpeedBoot = this.player.hasSpeedBoot;
+      fresh.hasPierceBomb = this.player.hasPierceBomb;
+    }
+    fresh.lives = 3;
+    this.player = fresh;
+    this.enterStageIntro(targetStage, targetBonus);
+  }
+
+  public saveCurrentStage(): SavedGameState {
+    const snapshot: SavedGameState = {
+      stage: Math.max(1, this.stage),
+      isBonusStage: this.isBonusStage,
+      pendingBonusStage: this.pendingBonusStage,
+      score: Math.max(0, this.score),
+      lives: Math.max(1, this.player.lives),
+      maxBombs: this.player.maxBombs,
+      fireRange: this.player.fireRange,
+      speed: this.player.speed,
+      hasRemote: this.player.hasRemote,
+      hasWallPass: this.player.hasWallPass,
+      hasBombPass: this.player.hasBombPass,
+      hasFlamePass: this.player.hasFlamePass,
+      hasSpeedBoot: this.player.hasSpeedBoot,
+      hasPierceBomb: this.player.hasPierceBomb,
+      savedAt: Date.now(),
+    };
+    try {
+      localStorage.setItem(SAVED_GAME_KEY, JSON.stringify(snapshot));
+    } catch {
+      // ignore storage errors
+    }
+    return snapshot;
+  }
+
+  public getSavedGame(): SavedGameState | null {
+    return BombermanEngine.loadSavedGame();
+  }
+
+  public static loadSavedGame(): SavedGameState | null {
+    try {
+      const raw = localStorage.getItem(SAVED_GAME_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<SavedGameState>;
+      if (
+        typeof parsed.stage !== 'number' ||
+        !Number.isFinite(parsed.stage) ||
+        parsed.stage < 1
+      ) {
+        return null;
+      }
+      return {
+        stage: Math.floor(parsed.stage),
+        isBonusStage: Boolean(parsed.isBonusStage),
+        pendingBonusStage: Boolean(parsed.pendingBonusStage),
+        score:
+          typeof parsed.score === 'number' && parsed.score >= 0
+            ? Math.floor(parsed.score)
+            : 0,
+        lives:
+          typeof parsed.lives === 'number' && parsed.lives >= 1
+            ? Math.min(9, Math.floor(parsed.lives))
+            : 3,
+        maxBombs:
+          typeof parsed.maxBombs === 'number' && parsed.maxBombs >= 1
+            ? Math.min(8, Math.floor(parsed.maxBombs))
+            : 1,
+        fireRange:
+          typeof parsed.fireRange === 'number' && parsed.fireRange >= 1
+            ? Math.min(7, Math.floor(parsed.fireRange))
+            : 1,
+        speed:
+          typeof parsed.speed === 'number' && parsed.speed >= 112
+            ? Math.min(220, parsed.speed)
+            : 112,
+        hasRemote: Boolean(parsed.hasRemote),
+        hasWallPass: Boolean(parsed.hasWallPass),
+        hasBombPass: Boolean(parsed.hasBombPass),
+        hasFlamePass: Boolean(parsed.hasFlamePass),
+        hasSpeedBoot: Boolean(parsed.hasSpeedBoot),
+        hasPierceBomb: Boolean(parsed.hasPierceBomb),
+        savedAt:
+          typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public resumeSavedGame(data?: SavedGameState | null): boolean {
+    const saved = data ?? BombermanEngine.loadSavedGame();
+    if (!saved) return false;
+    retroAudio.unlock();
+    this.stage = saved.stage;
+    this.isBonusStage = saved.isBonusStage;
+    this.pendingBonusStage = saved.pendingBonusStage;
+    this.score = saved.score;
+
+    const restored = this.createFreshPlayer();
+    restored.lives = saved.lives;
+    restored.maxBombs = saved.maxBombs;
+    restored.fireRange = saved.fireRange;
+    restored.speed = saved.speed;
+    restored.hasRemote = saved.hasRemote;
+    restored.hasWallPass = saved.hasWallPass;
+    restored.hasBombPass = saved.hasBombPass;
+    restored.hasFlamePass = saved.hasFlamePass;
+    restored.hasSpeedBoot = Boolean(saved.hasSpeedBoot);
+    restored.hasPierceBomb = Boolean(saved.hasPierceBomb);
+    this.player = restored;
+
+    this.enterStageIntro(saved.stage, saved.isBonusStage);
+    return true;
+  }
+
   private enterStageIntro(stageNum: number, bonus: boolean): void {
+    this.stage = stageNum;
     this.isBonusStage = bonus;
     this.status = 'STAGE_INTRO';
     this.stageIntroTimer = 1.65;
+
+    this.stageStartSnapshot = {
+      stage: stageNum,
+      isBonusStage: bonus,
+      pendingBonusStage: this.pendingBonusStage,
+      score: this.score,
+      lives: Math.max(1, this.player.lives),
+      maxBombs: this.player.maxBombs,
+      fireRange: this.player.fireRange,
+      speed: this.player.speed,
+      hasRemote: this.player.hasRemote,
+      hasWallPass: this.player.hasWallPass,
+      hasBombPass: this.player.hasBombPass,
+      hasFlamePass: this.player.hasFlamePass,
+      hasSpeedBoot: this.player.hasSpeedBoot,
+      hasPierceBomb: this.player.hasPierceBomb,
+      savedAt: Date.now(),
+    };
 
     this.player.x = 1.5 * TILE_SIZE;
     this.player.y = 1.5 * TILE_SIZE;
@@ -275,7 +484,9 @@ export class BombermanEngine {
     this.brickAnims = [];
     this.particles = [];
     this.popups = [];
-    this.timeLeft = bonus ? BONUS_TIME_SECONDS : STAGE_TIME_SECONDS;
+    this.timeLeft = bonus
+      ? BONUS_TIME_SECONDS
+      : DIFFICULTY_CONFIG[this.difficulty].stageTimeSeconds;
     this.stageClearBonus = 0;
     this.pontanActive = false;
     this.hitstopTimer = 0;
@@ -369,21 +580,23 @@ export class BombermanEngine {
       placeHiddenPowerUp('BOMB_UP');
       placeHiddenPowerUp('FIRE_UP');
       placeHiddenPowerUp('SPEED_UP');
+      if (!this.player.hasSpeedBoot) {
+        placeHiddenPowerUp('SPEED_BOOT');
+      }
 
-      // Ensure Remote, Wall Pass, Bomb Pass, Flame Pass, Mystery are distributed
+      // Ensure Pierce Bomb, Remote, Wall Pass, Bomb Pass, Flame Pass, Mystery are distributed
       const specialPool: PowerUpType[] = [];
+      if (!this.player.hasPierceBomb) specialPool.push('PIERCE_BOMB');
+      if (!this.player.hasBombPass) specialPool.push('BOMB_PASS');
       if (!this.player.hasRemote) specialPool.push('REMOTE');
       if (!this.player.hasWallPass) specialPool.push('WALL_PASS');
-      if (!this.player.hasBombPass) specialPool.push('BOMB_PASS');
       if (!this.player.hasFlamePass) specialPool.push('FLAME_PASS');
 
-      // Rotate or offer up to 2 special abilities + Mystery per stage so all 8 appear frequently
+      // Rotate and offer up to 3 special abilities + Mystery per stage so new items appear frequently
       const offset = (stageNum - 1) % Math.max(1, specialPool.length);
-      if (specialPool.length > 0) {
-        placeHiddenPowerUp(specialPool[offset]);
-        if (specialPool.length > 1) {
-          placeHiddenPowerUp(specialPool[(offset + 1) % specialPool.length]);
-        }
+      const countToPlace = Math.min(3, specialPool.length);
+      for (let k = 0; k < countToPlace; k++) {
+        placeHiddenPowerUp(specialPool[(offset + k) % specialPool.length]);
       }
       placeHiddenPowerUp('MYSTERY');
 
@@ -512,13 +725,16 @@ export class BombermanEngine {
       points = 1000;
     }
 
+    const speedMult = DIFFICULTY_CONFIG[this.difficulty].enemySpeedMultiplier;
+    const adjustedSpeed = Math.max(24, Math.round(baseSpeed * speedMult));
+
     this.enemies.push({
       id: this.nextEntityId++,
       type,
       x: (col + 0.5) * TILE_SIZE,
       y: (row + 0.5) * TILE_SIZE,
       dir,
-      speed: baseSpeed,
+      speed: adjustedSpeed,
       animTimer: Math.random() * 5,
       chasing: type === 'PONTAN' || type === 'GHOST',
       points,
@@ -684,7 +900,7 @@ export class BombermanEngine {
   }
 
   private createVisualFlameOnly(col: number, row: number, range: number): void {
-    const tiles = this.computeFlameTiles(col, row, range, false);
+    const tiles = this.computeFlameTiles(col, row, range, false, false);
     this.flames.push({
       id: this.nextEntityId++,
       timer: FLAME_DURATION_SECONDS,
@@ -743,16 +959,49 @@ export class BombermanEngine {
       this.pushHud(true);
     }
 
-    let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+    const rawDx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const rawDy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+    const step = p.speed * dt;
 
-    if (dx !== 0 && dy !== 0) {
-      if (p.dir === 'up' || p.dir === 'down') {
-        dx = 0;
+    let dx = rawDx;
+    let dy = rawDy;
+
+    if (rawDx !== 0 && rawDy !== 0) {
+      // Prioritize newly pressed axis when turning, or whichever axis can move/corner-slide
+      const canH = this.canMoveOrCornerSlide(rawDx, 0, step);
+      const canV = this.canMoveOrCornerSlide(0, rawDy, step);
+      const newH = this.prevInputDx === 0;
+      const newV = this.prevInputDy === 0;
+
+      if (newV && !newH) {
+        if (canV) {
+          dx = 0;
+        } else {
+          dy = 0;
+        }
+      } else if (newH && !newV) {
+        if (canH) {
+          dy = 0;
+        } else {
+          dx = 0;
+        }
+      } else if (p.dir === 'up' || p.dir === 'down') {
+        if (canH && !canV) {
+          dy = 0;
+        } else {
+          dx = 0;
+        }
       } else {
-        dy = 0;
+        if (canV && !canH) {
+          dx = 0;
+        } else {
+          dy = 0;
+        }
       }
     }
+
+    this.prevInputDx = rawDx;
+    this.prevInputDy = rawDy;
 
     p.moving = dx !== 0 || dy !== 0;
 
@@ -768,9 +1017,25 @@ export class BombermanEngine {
       if (nextStepPhase !== prevStepPhase) {
         p.stepToggle = !p.stepToggle;
         retroAudio.playStep(p.stepToggle);
+        if (p.hasSpeedBoot) {
+          this.pushParticle({
+            kind: 'dust',
+            x: p.x - dx * 6,
+            y: p.y + 8 - dy * 4,
+            prevX: p.x,
+            prevY: p.y + 8,
+            vx: -dx * 22 + (Math.random() - 0.5) * 14,
+            vy: -dy * 14 - 8,
+            gravity: -12,
+            drag: 0.9,
+            size: 4,
+            color: '#FEF08A',
+            life: 0.24,
+            maxLife: 0.24,
+          });
+        }
       }
 
-      const step = p.speed * dt;
       this.movePlayerWithCornerAssist(dx, dy, step);
     }
 
@@ -778,11 +1043,86 @@ export class BombermanEngine {
       const bomb = this.bombs.find((b) => b.id === bombId);
       if (
         !bomb ||
-        !this.circleOverlapsTile(p.x, p.y, 11, bomb.col, bomb.row)
+        !this.circleOverlapsTile(p.x, p.y, 10.5, bomb.col, bomb.row)
       ) {
         p.passThroughBombIds.delete(bombId);
       }
     }
+  }
+
+  private canMoveOrCornerSlide(dx: number, dy: number, step: number): boolean {
+    const p = this.player;
+    const radius = 10.5;
+    if (!this.collidesWithObstacles(p.x + dx * step, p.y + dy * step, radius, true, false)) {
+      return true;
+    }
+    return this.findCornerSlideTarget(dx, dy) !== null;
+  }
+
+  private findCornerSlideTarget(
+    dx: number,
+    dy: number
+  ): { axis: 'x' | 'y'; offset: number } | null {
+    const p = this.player;
+    const tileCol = Math.floor(p.x / TILE_SIZE);
+    const tileRow = Math.floor(p.y / TILE_SIZE);
+    const snapRange = TILE_SIZE * 0.78; // ~25px forgiving corner rounding around pillars
+
+    if (dx !== 0) {
+      const aheadCol = tileCol + dx;
+      let bestOffset: number | null = null;
+      let bestDist = Infinity;
+
+      for (const r of [tileRow - 1, tileRow, tileRow + 1]) {
+        if (r !== tileRow && !this.isTileWalkable(tileCol, r, true, false)) {
+          continue;
+        }
+        if (!this.isTileWalkable(aheadCol, r, true, false)) {
+          continue;
+        }
+        const candCenterY = (r + 0.5) * TILE_SIZE;
+        const offset = candCenterY - p.y;
+        const dist = Math.abs(offset);
+        if (dist <= snapRange && dist < bestDist) {
+          bestDist = dist;
+          bestOffset = offset;
+        }
+      }
+
+      if (bestOffset !== null && Math.abs(bestOffset) > 0.25) {
+        return { axis: 'y', offset: bestOffset };
+      }
+      return null;
+    }
+
+    if (dy !== 0) {
+      const aheadRow = tileRow + dy;
+      let bestOffset: number | null = null;
+      let bestDist = Infinity;
+
+      for (const c of [tileCol - 1, tileCol, tileCol + 1]) {
+        if (c !== tileCol && !this.isTileWalkable(c, tileRow, true, false)) {
+          continue;
+        }
+        if (!this.isTileWalkable(c, aheadRow, true, false)) {
+          continue;
+        }
+        const candCenterX = (c + 0.5) * TILE_SIZE;
+        const offset = candCenterX - p.x;
+        const dist = Math.abs(offset);
+        if (dist <= snapRange && dist < bestDist) {
+          bestDist = dist;
+          bestOffset = offset;
+        }
+      }
+
+      if (bestOffset !== null && Math.abs(bestOffset) > 0.25) {
+        return { axis: 'x', offset: bestOffset };
+      }
+      return null;
+    }
+
+    return null;
   }
 
   private movePlayerWithCornerAssist(
@@ -790,8 +1130,22 @@ export class BombermanEngine {
     dy: number,
     step: number
   ): void {
+    // Sub-step movement in <= 4px chunks so high-speed Speed Boot never tunnels or snags on corners
+    const subSteps = Math.max(1, Math.ceil(step / 4));
+    const subStep = step / subSteps;
+
+    for (let s = 0; s < subSteps; s++) {
+      this.stepPlayerWithCornerAssist(dx, dy, subStep);
+    }
+  }
+
+  private stepPlayerWithCornerAssist(
+    dx: number,
+    dy: number,
+    step: number
+  ): void {
     const p = this.player;
-    const radius = 11;
+    const radius = 10.5;
 
     const targetX = p.x + dx * step;
     const targetY = p.y + dy * step;
@@ -802,34 +1156,43 @@ export class BombermanEngine {
       return;
     }
 
-    // Corner sliding assist
-    const tileCol = Math.floor(p.x / TILE_SIZE);
-    const tileRow = Math.floor(p.y / TILE_SIZE);
-    const centerX = (tileCol + 0.5) * TILE_SIZE;
-    const centerY = (tileRow + 0.5) * TILE_SIZE;
-    const assistThreshold = TILE_SIZE * 0.48;
-
-    if (dx !== 0) {
-      const targetCol = Math.floor((p.x + dx * (radius + 5)) / TILE_SIZE);
-      if (this.isTileWalkable(targetCol, tileRow, true, false)) {
-        const offsetY = centerY - p.y;
-        if (Math.abs(offsetY) <= assistThreshold && Math.abs(offsetY) > 0.4) {
-          const nudge = Math.sign(offsetY) * Math.min(step, Math.abs(offsetY));
-          if (!this.collidesWithObstacles(p.x, p.y + nudge, radius, true, false)) {
-            p.y += nudge;
+    // Smooth corner sliding around pillars/bricks/bombs into nearest open lane
+    const slide = this.findCornerSlideTarget(dx, dy);
+    if (slide) {
+      const slideStep = Math.min(step * 1.15, Math.abs(slide.offset));
+      if (slide.axis === 'y') {
+        const nextY = p.y + Math.sign(slide.offset) * slideStep;
+        if (!this.collidesWithObstacles(p.x, nextY, radius, true, false)) {
+          p.y = nextY;
+          if (!this.collidesWithObstacles(p.x + dx * step, p.y, radius, true, false)) {
+            p.x += dx * step;
+          } else if (!this.collidesWithObstacles(p.x + dx * step * 0.5, p.y, radius, true, false)) {
+            p.x += dx * step * 0.5;
           }
+          return;
+        }
+      } else {
+        const nextX = p.x + Math.sign(slide.offset) * slideStep;
+        if (!this.collidesWithObstacles(nextX, p.y, radius, true, false)) {
+          p.x = nextX;
+          if (!this.collidesWithObstacles(p.x, p.y + dy * step, radius, true, false)) {
+            p.y += dy * step;
+          } else if (!this.collidesWithObstacles(p.x, p.y + dy * step * 0.5, radius, true, false)) {
+            p.y += dy * step * 0.5;
+          }
+          return;
         }
       }
-    } else if (dy !== 0) {
-      const targetRow = Math.floor((p.y + dy * (radius + 5)) / TILE_SIZE);
-      if (this.isTileWalkable(tileCol, targetRow, true, false)) {
-        const offsetX = centerX - p.x;
-        if (Math.abs(offsetX) <= assistThreshold && Math.abs(offsetX) > 0.4) {
-          const nudge = Math.sign(offsetX) * Math.min(step, Math.abs(offsetX));
-          if (!this.collidesWithObstacles(p.x + nudge, p.y, radius, true, false)) {
-            p.x += nudge;
-          }
-        }
+    }
+
+    // If squarely facing a flat wall, allow closing any remaining tiny sub-step gap
+    for (const frac of [0.5, 0.25]) {
+      const subX = p.x + dx * step * frac;
+      const subY = p.y + dy * step * frac;
+      if (!this.collidesWithObstacles(subX, subY, radius, true, false)) {
+        p.x = subX;
+        p.y = subY;
+        return;
       }
     }
   }
@@ -925,6 +1288,7 @@ export class BombermanEngine {
       timer: BOMB_FUSE_SECONDS,
       range: p.fireRange,
       pulsePhase: this.totalTime,
+      pierceWalls: p.hasPierceBomb,
     };
     this.bombs.push(bomb);
     p.passThroughBombIds.add(bomb.id);
@@ -947,7 +1311,13 @@ export class BombermanEngine {
     this.triggerShake(0.22, 4.5);
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
 
-    const tiles = this.computeFlameTiles(bomb.col, bomb.row, bomb.range, true);
+    const tiles = this.computeFlameTiles(
+      bomb.col,
+      bomb.row,
+      bomb.range,
+      true,
+      Boolean(bomb.pierceWalls)
+    );
     this.flames.push({
       id: this.nextEntityId++,
       timer: FLAME_DURATION_SECONDS,
@@ -981,7 +1351,8 @@ export class BombermanEngine {
     originCol: number,
     originRow: number,
     range: number,
-    destroyBricks: boolean
+    destroyBricks: boolean,
+    pierceWalls: boolean
   ): FlameTile[] {
     const tiles: FlameTile[] = [{ col: originCol, row: originRow, kind: 'center' }];
 
@@ -1006,15 +1377,23 @@ export class BombermanEngine {
         const cell = this.grid[r][c];
         if (cell === TileType.SOLID) break;
 
+        const isLast = step === range;
         if (cell === TileType.BRICK) {
           if (destroyBricks) {
             this.destroyBrickAt(c, r);
+          }
+          if (pierceWalls) {
+            tiles.push({
+              col: c,
+              row: r,
+              kind: isLast ? d.end : d.mid,
+            });
+            continue;
           }
           tiles.push({ col: c, row: r, kind: d.end });
           break;
         }
 
-        const isLast = step === range;
         tiles.push({
           col: c,
           row: r,
@@ -1492,9 +1871,21 @@ export class BombermanEngine {
             color = '#FB923C';
             break;
           case 'SPEED_UP':
-            this.player.speed = Math.min(184, this.player.speed + 18);
+            this.player.speed = Math.min(
+              this.player.hasSpeedBoot ? 220 : 184,
+              this.player.speed + 18
+            );
             label = '+TỐC ĐỘ!';
             color = '#38BDF8';
+            break;
+          case 'SPEED_BOOT':
+            this.player.hasSpeedBoot = true;
+            this.player.speed = Math.min(
+              220,
+              Math.max(this.player.speed + 36, 158)
+            );
+            label = '+GIÀY TĂNG TỐC!';
+            color = '#FBBF24';
             break;
           case 'REMOTE':
             this.player.hasRemote = true;
@@ -1510,6 +1901,11 @@ export class BombermanEngine {
             this.player.hasBombPass = true;
             label = '+XUYÊN BOM!';
             color = '#67E8F9';
+            break;
+          case 'PIERCE_BOMB':
+            this.player.hasPierceBomb = true;
+            label = '+BOM XUYÊN TƯỜNG!';
+            color = '#FB7185';
             break;
           case 'FLAME_PASS':
             this.player.hasFlamePass = true;
@@ -1708,6 +2104,7 @@ export class BombermanEngine {
     this.onHudChange({
       status: this.status,
       mapMode: this.mapMode,
+      difficulty: this.difficulty,
       stage: this.stage,
       isBonusStage: this.isBonusStage,
       score: this.score,
@@ -1721,6 +2118,8 @@ export class BombermanEngine {
       hasWallPass: this.player.hasWallPass,
       hasBombPass: this.player.hasBombPass,
       hasFlamePass: this.player.hasFlamePass,
+      hasSpeedBoot: this.player.hasSpeedBoot,
+      hasPierceBomb: this.player.hasPierceBomb,
       mysteryTime: Math.ceil(this.player.mysteryTimer),
       enemiesRemaining: this.enemies.filter((e) => e.alive).length,
       doorUnlocked: this.door.unlocked,
