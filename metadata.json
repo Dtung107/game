@@ -1,6 +1,6 @@
 {
-  "name": "Bomberman 1985",
-  "description": "Tựa game cổ điển Bomberman 1985 đồ họa 8-bit retro trên HTML5 Canvas với phím D-pad cảm ứng, âm thanh 8-bit và hỗ trợ cài đặt độc lập trên điện thoại.",
+  "name": "Kỳ Đạo — Cờ Tướng Đỉnh Cao",
+  "description": "Ứng dụng Cờ Tướng chuyên nghiệp tối ưu cho cảm ứng Android với AI 4 cấp độ Web Worker, đấu P2P WebRTC không cần server và kho Cờ Thế kinh điển.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

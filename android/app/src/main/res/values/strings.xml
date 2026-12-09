@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kỳ Đạo - Cờ Tướng</string>
+    <string name="title_activity_main">Kỳ Đạo - Cờ Tướng</string>
+    <string name="package_name">com.kydao.cotuong</string>
+    <string name="custom_url_scheme">com.kydao.cotuong</string>
+</resources>

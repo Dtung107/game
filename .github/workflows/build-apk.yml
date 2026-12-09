@@ -2,7 +2,8 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -10,105 +11,106 @@ permissions:
 
 jobs:
   build-apk:
+    name: Build Kỳ Đạo Cờ Tướng APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Setup Java 21
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
-
-      - name: Configure preinstalled Android SDK
+      - name: Accept Android SDK licenses & ensure API 35
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
           fi
 
-      - name: Install dependencies and build web bundle
-        run: |
-          npm install --legacy-peer-deps
-          npm run build
+      - name: Build web bundle
+        run: npm run build
 
-      - name: Setup Capacitor Android project
-        run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
-          rm -rf android
-          npx cap add android
-          npx cap sync android
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
 
-      - name: Configure immersive fullscreen Android activity and theme
-        run: node .github/scripts/patch-android-fullscreen.mjs
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
-      - name: Build Debug APK
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
+
+      - name: Build Debug APK (Cài đặt trực tiếp trên Android)
         working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Build Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Sign Release APK (nếu có Keystore Secrets)
         env:
-          GRADLE_OPTS: >-
-            -Dorg.gradle.internal.http.connectionTimeout=120000
-            -Dorg.gradle.internal.http.socketTimeout=120000
-            -Dorg.gradle.internal.repository.max.tentatives=5
-            -Dorg.gradle.internal.repository.initial.backoff=1500
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            echo "=== Gradle assembleDebug attempt $attempt/3 ==="
-            if ./gradlew assembleDebug --no-daemon --stacktrace; then
-              exit 0
-            fi
-            echo "Attempt $attempt failed; retrying in 10s..."
-            sleep 10
-          done
-          echo "All 3 Gradle build attempts failed."
-          exit 1
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Không có Keystore Secret, bỏ qua bước ký Release APK."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > release.keystore
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android/app/build/outputs/apk/release/app-release-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.keystore \
+            --ks-pass "pass:$KEYSTORE_PASS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out android/app/build/outputs/apk/release/KyDao-CoTuong-release.apk \
+            android/app/build/outputs/apk/release/app-release-aligned.apk
+          rm -f release.keystore
 
-      - name: Prepare named APK file
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Bomberman1985.apk
+      - name: Prepare APK artifacts
+        run: |
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/KyDao-CoTuong-debug.apk
+          if [ -f android/app/build/outputs/apk/release/KyDao-CoTuong-release.apk ]; then
+            cp android/app/build/outputs/apk/release/KyDao-CoTuong-release.apk apk-output/KyDao-CoTuong-release.apk
+          fi
 
-      - name: Upload APK artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Bomberman1985-apk
-          path: Bomberman1985.apk
+          name: KyDao-CoTuong-APK
+          path: apk-output/*.apk
+          retention-days: 30
 
-      - name: Publish direct APK download link (GitHub Release)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="apk-latest"
-          TITLE="Bomberman 1985 APK (Build #${{ github.run_number }})"
-          NOTES="Tải trực tiếp file **Bomberman1985.apk** bên dưới để cài lên điện thoại Android."
-          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Bomberman1985.apk"
-          RELEASE_PAGE="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
-            gh release upload "$TAG" Bomberman1985.apk --clobber
-          else
-            gh release create "$TAG" Bomberman1985.apk --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES"
-          fi
-
-          {
-            echo "## Tải game Bomberman 1985 (.APK)"
-            echo ""
-            echo "Nhấn trực tiếp vào đường dẫn bên dưới trên điện thoại để tải file APK (không cần giải nén ZIP):"
-            echo ""
-            echo "- **[Tải trực tiếp Bomberman1985.apk](${DIRECT_URL})**"
-            echo "- [Trang Releases](${RELEASE_PAGE})"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Create GitHub Release (khi push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apk-output/*.apk

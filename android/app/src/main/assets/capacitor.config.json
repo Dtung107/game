@@ -1,0 +1,15 @@
+{
+	"appId": "com.kydao.cotuong",
+	"appName": "Kỳ Đạo - Cờ Tướng",
+	"webDir": "dist",
+	"backgroundColor": "#1A120E",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#1A120E",
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	}
+}

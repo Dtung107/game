@@ -1,10 +1,15 @@
 {
-  "appId": "com.retro.bomberman1985",
-  "appName": "Bomberman 1985",
+  "appId": "com.kydao.cotuong",
+  "appName": "Kỳ Đạo - Cờ Tướng",
   "webDir": "dist",
-  "bundledWebRuntime": false,
+  "backgroundColor": "#1A120E",
+  "server": {
+    "androidScheme": "https"
+  },
   "android": {
-    "backgroundColor": "#0B120E",
-    "allowMixedContent": true
+    "backgroundColor": "#1A120E",
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
   }
 }

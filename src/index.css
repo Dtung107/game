@@ -1,40 +1,55 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --font-display: "Playfair Display", Georgia, serif;
+    --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --font-hanzi: "Noto Serif SC", "Songti SC", "SimSun", "PMingLiU", serif;
+  }
+
   html,
   body,
   #root {
-    height: 100%;
     width: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0b120e;
-    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: #061412;
+    color: #ecfdf5;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    -webkit-touch-callout: none;
     overscroll-behavior: none;
-    touch-action: none;
   }
 }
 
-.font-arcade {
-  font-family: "Chakra Petch", system-ui, sans-serif;
+.font-display {
+  font-family: var(--font-display);
 }
 
-.font-mono-arcade {
-  font-family: "JetBrains Mono", monospace;
+.font-mono-tabular {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.pixelated {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+.font-hanzi {
+  font-family: var(--font-hanzi);
 }
 
-.touch-pad {
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
+/* Custom thin emerald-forest scrollbar for move lists and puzzle drawers */
+.wood-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.wood-scroll::-webkit-scrollbar-track {
+  background: rgba(6, 20, 18, 0.7);
+}
+.wood-scroll::-webkit-scrollbar-thumb {
+  background: rgba(52, 211, 153, 0.35);
+  border-radius: 999px;
+}
+.wood-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 211, 153, 0.65);
 }
