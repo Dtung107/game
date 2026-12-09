@@ -105,7 +105,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KyDao-CoTuong-APK
+          name: CoTuong-APK
           path: apk-output/*.apk
           retention-days: 30
 
