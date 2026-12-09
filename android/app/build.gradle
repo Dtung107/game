@@ -1,12 +1,12 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.example"
+    namespace "com.kydao.cotuong"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.dt.cotuong"
-        minSdkVersion 26
-        targetSdkVersion 36
+        applicationId "com.dt.cotuong.v2"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
