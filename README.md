@@ -22,11 +22,3 @@ npm install
 npm run dev       # Chạy bản web trên cổng 3000
 npm run cap:sync  # Build web và đồng bộ vào thư mục android/
 ```
-
-## Thuật toán máy (nâng cấp)
-
-- Mọi cấp độ đều tuân theo ba giai đoạn **khai cuộc → trung cuộc → tàn cuộc** (xem `src/xiangqi/aiCore.ts`).
-- Khai cuộc: dùng sách khai cuộc ở cả 4 cấp (cấp thấp chọn ngẫu nhiên rộng, cấp cao bám nước trọng số cao); ngoài sách thì hàm đánh giá thưởng ra quân (Xe rời góc, Mã ra quân), phạt Tướng đi lạc, Mã dạt biên, xung tốt quá sớm.
-- Trung cuộc: cơ động Xe/Mã, Pháo có ngòi, Không đầu pháo, tấn công cung Tướng, sức phòng thủ Sĩ Tượng.
-- Tàn cuộc: quân tấn công áp sát Tướng, Tốt qua sông, nhận biết thế hòa lý thuyết, tự động tìm sâu hơn khi còn ít quân.
-- Tìm kiếm: alpha-beta, bảng băm, null-move, LMR, futility, IID, tìm yên tĩnh, nhận diện lặp thế theo toàn bộ lịch sử ván.

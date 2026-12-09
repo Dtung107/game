@@ -31,6 +31,11 @@ import {
   oppositeSide,
   parseFEN,
 } from './xiangqi/engine';
+import {
+  analyzeRepetitionForMove,
+  getForbiddenPerpetualMoves,
+  PERPETUAL_FOUL_LABELS,
+} from './xiangqi/rules';
 import { PUZZLES } from './xiangqi/puzzles';
 import {
   AILevel,
@@ -50,13 +55,14 @@ interface Snapshot {
   fen: string;
   redTimeMs: number;
   blackTimeMs: number;
+  halfMoveClock: number;
 }
 
 const AI_LEVEL_LABELS: Record<AILevel, string> = {
-  1: 'AI Nghiệp dư',
-  2: 'AI Kỳ thủ',
-  3: 'AI Cao thủ',
-  4: 'AI Kiện tướng',
+  1: 'Máy Nghiệp dư',
+  2: 'Máy Kỳ thủ',
+  3: 'Máy Cao thủ',
+  4: 'Máy Kiện tướng',
 };
 
 function formatClock(ms: number): string {
@@ -80,7 +86,7 @@ export default function App() {
 
   // Active Match Configuration
   const [mode, setMode] = useState<GameMode>('ai');
-  const [aiLevel, setAiLevel] = useState<AILevel>(3);
+  const [aiLevel, setAiLevel] = useState<AILevel>(2);
   const [playerSide, setPlayerSide] = useState<Side>('r');
   const [timeLimitSec, setTimeLimitSec] = useState<number>(900);
   const [rotateBlackPieces, setRotateBlackPieces] = useState<boolean>(false);
@@ -95,6 +101,8 @@ export default function App() {
   const [capturedByRed, setCapturedByRed] = useState<number[]>([]);
   const [capturedByBlack, setCapturedByBlack] = useState<number[]>([]);
   const [outcome, setOutcome] = useState<GameOutcome>('ONGOING');
+  const [foulReason, setFoulReason] = useState<string>('');
+  const [halfMoveClock, setHalfMoveClock] = useState<number>(0);
 
   // Interactive Selection & Cues
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
@@ -107,6 +115,13 @@ export default function App() {
     null
   );
   const [hintNote, setHintNote] = useState<string>('');
+  const [warnedFoulMove, setWarnedFoulMove] = useState<{
+    ply: number;
+    from: number;
+    to: number;
+    foulLabel: string;
+    notation: string;
+  } | null>(null);
   const [isAIThinking, setIsAIThinking] = useState<boolean>(false);
   const [isHintLoading, setIsHintLoading] = useState<boolean>(false);
   const [showHistorySheet, setShowHistorySheet] = useState<boolean>(false);
@@ -147,6 +162,8 @@ export default function App() {
     p2pHostSide,
     p2pTimeSec,
     activePuzzle,
+    halfMoveClock,
+    warnedFoulMove,
   });
 
   stateRef.current = {
@@ -164,6 +181,8 @@ export default function App() {
     p2pHostSide,
     p2pTimeSec,
     activePuzzle,
+    halfMoveClock,
+    warnedFoulMove,
   };
 
   // Initialize Web Worker
@@ -209,10 +228,15 @@ export default function App() {
     setBoard(parsed.board);
     setTurn(parsed.turn);
     setHistory([]);
-    setSnapshots([{ fen: initialFen, redTimeMs: ms, blackTimeMs: ms }]);
+    setSnapshots([
+      { fen: initialFen, redTimeMs: ms, blackTimeMs: ms, halfMoveClock: 0 },
+    ]);
     setCapturedByRed([]);
     setCapturedByBlack([]);
     setOutcome('ONGOING');
+    setFoulReason('');
+    setHalfMoveClock(0);
+    setWarnedFoulMove(null);
     setSelectedIdx(null);
     setLegalTargets([]);
     setLastMove(null);
@@ -240,6 +264,7 @@ export default function App() {
       move: Move,
       options?: {
         fromRemote?: boolean;
+        fromAI?: boolean;
         remoteRedMs?: number;
         remoteBlackMs?: number;
       }
@@ -251,10 +276,69 @@ export default function App() {
       if (!belongsTo(movingPiece, cur.turn)) return false;
 
       const notation = formatVietnameseMove(cur.board, move, cur.turn);
+      const snapshotFens = cur.snapshots.map((s) => s.fen);
+      const repAnalysis = analyzeRepetitionForMove(
+        cur.history,
+        snapshotFens,
+        cur.board,
+        move,
+        cur.turn
+      );
+
+      // Rule 3: Perpetual Check / Threat / Chase prohibition on 3rd repetition
+      if (
+        !options?.fromRemote &&
+        !options?.fromAI &&
+        repAnalysis.status === 'FORBIDDEN_PERPETUAL' &&
+        repAnalysis.foulType
+      ) {
+        const foulLabel = PERPETUAL_FOUL_LABELS[repAnalysis.foulType];
+        const alreadyWarned =
+          cur.warnedFoulMove &&
+          cur.warnedFoulMove.ply === cur.history.length &&
+          cur.warnedFoulMove.from === move.from &&
+          cur.warnedFoulMove.to === move.to;
+
+        if (!alreadyWarned) {
+          setWarnedFoulMove({
+            ply: cur.history.length,
+            from: move.from,
+            to: move.to,
+            foulLabel,
+            notation,
+          });
+          setSelectedIdx(null);
+          setLegalTargets([]);
+          triggerHaptic(40);
+          return false;
+        }
+
+        // Player ignored warning and repeated the exact forbidden move -> LOSS
+        const reason = `${cur.turn === 'r' ? 'Đỏ' : 'Đen'} vi phạm luật cấm "${foulLabel}" lần thứ 3 (${notation})`;
+        const foulOutcome: GameOutcome =
+          cur.turn === 'r'
+            ? 'BLACK_WIN_PERPETUAL_FOUL'
+            : 'RED_WIN_PERPETUAL_FOUL';
+        setWarnedFoulMove(null);
+        setSelectedIdx(null);
+        setLegalTargets([]);
+        setFoulReason(reason);
+        setOutcome(foulOutcome);
+        soundEngine.playGameEnd(false);
+        if (cur.mode === 'p2p') {
+          p2pRef.current?.send({ type: 'FOUL_LOSS', reason });
+        }
+        return false;
+      }
+
+      setWarnedFoulMove(null);
+
       const nextBoard = applyMove(cur.board, move);
       const nextTurn = oppositeSide(cur.turn);
       const opponentChecked = isInCheck(nextBoard, nextTurn);
       const fenAfter = boardToFEN(nextBoard, nextTurn);
+      const nextHalfMoveClock =
+        move.captured !== 0 ? 0 : cur.halfMoveClock + 1;
 
       // Update repetition count
       const posKey = boardPositionKey(nextBoard, nextTurn);
@@ -295,8 +379,14 @@ export default function App() {
       setHistory((prev) => [...prev, record]);
       setSnapshots((prev) => [
         ...prev,
-        { fen: fenAfter, redTimeMs: nextRedMs, blackTimeMs: nextBlackMs },
+        {
+          fen: fenAfter,
+          redTimeMs: nextRedMs,
+          blackTimeMs: nextBlackMs,
+          halfMoveClock: nextHalfMoveClock,
+        },
       ]);
+      setHalfMoveClock(nextHalfMoveClock);
       setLastMove({ from: move.from, to: move.to });
       setSelectedIdx(null);
       setLegalTargets([]);
@@ -313,7 +403,12 @@ export default function App() {
         triggerHaptic(move.captured !== 0 ? 18 : 10);
       }
 
-      // Check game-ending conditions (Checkmate / Stalemate / Insufficient / Repetition)
+      // Check game-ending conditions:
+      // 1. No legal moves (Checkmate OR Stalemate => immediate LOSS in Xiangqi)
+      // 2. Forced perpetual foul (e.g. AI forced into 3rd foul)
+      // 3. Insufficient material draw
+      // 4. 50-move (100-ply) no-capture draw
+      // 5. Mutual idle / equivalent 3-fold repetition draw
       const oppLegal = getLegalMoves(nextBoard, nextTurn);
       let nextOutcome: GameOutcome = 'ONGOING';
       if (oppLegal.length === 0) {
@@ -321,13 +416,25 @@ export default function App() {
           nextOutcome =
             cur.turn === 'r' ? 'RED_WIN_CHECKMATE' : 'BLACK_WIN_CHECKMATE';
         } else {
-          // In Xiangqi, Stalemate (Hết nước đi) is a LOSS for the side with no moves
           nextOutcome =
             cur.turn === 'r' ? 'RED_WIN_STALEMATE' : 'BLACK_WIN_STALEMATE';
         }
+      } else if (
+        repAnalysis.status === 'FORBIDDEN_PERPETUAL' &&
+        repAnalysis.foulType
+      ) {
+        setFoulReason(
+          `${cur.turn === 'r' ? 'Đỏ' : 'Đen'} vi phạm luật cấm "${PERPETUAL_FOUL_LABELS[repAnalysis.foulType]}" lần thứ 3`
+        );
+        nextOutcome =
+          cur.turn === 'r'
+            ? 'BLACK_WIN_PERPETUAL_FOUL'
+            : 'RED_WIN_PERPETUAL_FOUL';
       } else if (isInsufficientMaterial(nextBoard)) {
         nextOutcome = 'DRAW_INSUFFICIENT';
-      } else if (count >= 4) {
+      } else if (nextHalfMoveClock >= 100) {
+        nextOutcome = 'DRAW_FIFTY_MOVE';
+      } else if (repAnalysis.status === 'DRAW_REPETITION') {
         nextOutcome = 'DRAW_REPETITION';
       }
 
@@ -337,10 +444,12 @@ export default function App() {
           (cur.mode === 'ai' || cur.mode === 'p2p' || cur.mode === 'puzzle') &&
           ((cur.playerSide === 'r' &&
             (nextOutcome === 'RED_WIN_CHECKMATE' ||
-              nextOutcome === 'RED_WIN_STALEMATE')) ||
+              nextOutcome === 'RED_WIN_STALEMATE' ||
+              nextOutcome === 'RED_WIN_PERPETUAL_FOUL')) ||
             (cur.playerSide === 'b' &&
               (nextOutcome === 'BLACK_WIN_CHECKMATE' ||
-                nextOutcome === 'BLACK_WIN_STALEMATE')));
+                nextOutcome === 'BLACK_WIN_STALEMATE' ||
+                nextOutcome === 'BLACK_WIN_PERPETUAL_FOUL')));
         setTimeout(() => soundEngine.playGameEnd(humanWon || cur.mode === 'local'), 180);
       }
 
@@ -402,9 +511,16 @@ export default function App() {
 
     setIsAIThinking(true);
     const fen = boardToFEN(board, turn);
-    const recentKeys = stateRef.current.snapshots
-      .slice(-120)
-      .map((s) => s.fen.split(' ').slice(0, 2).join(' '));
+    const snapshotFens = stateRef.current.snapshots.map((s) => s.fen);
+    const recentKeys = snapshotFens
+      .slice(-12)
+      .map((f) => f.split(' ').slice(0, 2).join(' '));
+    const forbiddenMoves = getForbiddenPerpetualMoves(
+      stateRef.current.history,
+      snapshotFens,
+      board,
+      aiSide
+    );
 
     const handleWorkerMessage = (e: MessageEvent<AIWorkerResponse>) => {
       const data = e.data;
@@ -418,7 +534,7 @@ export default function App() {
         setTimeout(() => {
           if (reqId !== aiReqIdRef.current) return;
           if (stateRef.current.outcome !== 'ONGOING') return;
-          commitMove(data.bestMove!);
+          commitMove(data.bestMove!, { fromAI: true });
         }, delay);
       }
     };
@@ -439,6 +555,7 @@ export default function App() {
       level: mode === 'puzzle' ? 4 : aiLevel,
       useBook: mode !== 'puzzle',
       recentKeys,
+      forbiddenMoves,
     };
     worker.postMessage(req);
 
@@ -566,6 +683,16 @@ export default function App() {
           case 'RESIGN': {
             const winOutcome =
               cur.playerSide === 'r' ? 'RED_WIN_RESIGN' : 'BLACK_WIN_RESIGN';
+            setOutcome(winOutcome);
+            soundEngine.playGameEnd(true);
+            break;
+          }
+          case 'FOUL_LOSS': {
+            const winOutcome =
+              cur.playerSide === 'r'
+                ? 'RED_WIN_PERPETUAL_FOUL'
+                : 'BLACK_WIN_PERPETUAL_FOUL';
+            setFoulReason(msg.reason);
             setOutcome(winOutcome);
             soundEngine.playGameEnd(true);
             break;
@@ -729,7 +856,10 @@ export default function App() {
     setCapturedByBlack(capB);
     setRedTimeMs(targetSnap.redTimeMs);
     setBlackTimeMs(targetSnap.blackTimeMs);
+    setHalfMoveClock(targetSnap.halfMoveClock ?? 0);
     setOutcome('ONGOING');
+    setFoulReason('');
+    setWarnedFoulMove(null);
     setSelectedIdx(null);
     setLegalTargets([]);
     setHintMove(null);
@@ -774,9 +904,16 @@ export default function App() {
     const reqId = ++hintReqIdRef.current;
     setIsHintLoading(true);
     const fen = boardToFEN(board, turn);
-    const recentKeys = snapshots
-      .slice(-120)
-      .map((s) => s.fen.split(' ').slice(0, 2).join(' '));
+    const snapshotFens = snapshots.map((s) => s.fen);
+    const recentKeys = snapshotFens
+      .slice(-12)
+      .map((s) => s.split(' ').slice(0, 2).join(' '));
+    const forbiddenMoves = getForbiddenPerpetualMoves(
+      history,
+      snapshotFens,
+      board,
+      turn
+    );
 
     const onHintReply = (e: MessageEvent<AIWorkerResponse>) => {
       if (e.data.requestId !== reqId) return;
@@ -790,7 +927,7 @@ export default function App() {
         setHintNote(
           mode === 'puzzle'
             ? `Gợi ý nước tiếp theo (biến phụ): ${mvStr}`
-            : `AI Kiện tướng gợi ý: ${mvStr}`
+            : `Máy Kiện tướng gợi ý: ${mvStr}`
         );
       }
     };
@@ -810,6 +947,7 @@ export default function App() {
       level: 4,
       useBook: mode !== 'puzzle',
       recentKeys,
+      forbiddenMoves,
     } satisfies AIWorkerRequest);
   };
 
@@ -934,10 +1072,16 @@ export default function App() {
         return { title: 'Đỏ Thắng · Đen Đầu Hàng', winner: 'r' as Side };
       case 'BLACK_WIN_RESIGN':
         return { title: 'Đen Thắng · Đỏ Đầu Hàng', winner: 'b' as Side };
+      case 'RED_WIN_PERPETUAL_FOUL':
+        return { title: 'Đỏ Thắng · Đen Phạm Luật Lặp Lại', winner: 'r' as Side };
+      case 'BLACK_WIN_PERPETUAL_FOUL':
+        return { title: 'Đen Thắng · Đỏ Phạm Luật Lặp Lại', winner: 'b' as Side };
       case 'DRAW_AGREED':
         return { title: 'Hòa Cờ · Hai Bên Thuận Hòa', winner: null };
       case 'DRAW_INSUFFICIENT':
         return { title: 'Hòa Cờ · Không Đủ Quân Chiếu Bí', winner: null };
+      case 'DRAW_FIFTY_MOVE':
+        return { title: 'Hòa Cờ · 50 Nước Không Ăn Quân', winner: null };
       case 'DRAW_REPETITION':
         return { title: 'Hòa Cờ · Lặp Lại Thế Cờ', winner: null };
       default:
@@ -955,7 +1099,11 @@ export default function App() {
     if (checkedKingIdx !== null) {
       return turn === 'r' ? 'Chiếu Tướng! Lượt Đỏ' : 'Chiếu Tướng! Lượt Đen';
     }
-    return turn === 'r' ? 'Lượt Đỏ (Tiên)' : 'Lượt Đen (Hậu)';
+    const base = turn === 'r' ? 'Lượt Đỏ (Tiên)' : 'Lượt Đen (Hậu)';
+    if (halfMoveClock >= 60) {
+      return `${base} · ${Math.floor(halfMoveClock / 2)}/50 nước`;
+    }
+    return base;
   })();
 
   const isLandscapeCompact =
@@ -1080,6 +1228,25 @@ export default function App() {
             </span>
           )}
         </div>
+
+        {/* Perpetual Rule Warning Banner (Rule 3: 3rd repetition prohibited) */}
+        {warnedFoulMove && outcome === 'ONGOING' && (
+          <div className="shrink-0 px-3 py-2 bg-[#3B121B] border-b border-[#FB7185] text-xs text-[#FECDD3] flex items-start justify-between gap-2">
+            <span className="leading-snug">
+              <strong className="text-[#FB7185]">Cảnh báo nước đi không hợp lệ (Cấm lặp lại lần 3):</strong>{' '}
+              Nước <strong>{warnedFoulMove.notation}</strong> phạm lỗi{' '}
+              <strong>{warnedFoulMove.foulLabel}</strong>. Vui lòng chọn nước đi khác — nếu cố tình đi lại nước này sẽ bị xử THUA.
+            </span>
+            <button
+              type="button"
+              onClick={() => setWarnedFoulMove(null)}
+              aria-label="Đóng cảnh báo"
+              className="shrink-0 p-1 text-[#FECDD3] hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Hint / Solution Banner (inline readable explanation when active) */}
         {hintNote && (
@@ -1446,7 +1613,7 @@ export default function App() {
                   ? 'Đang tính...'
                   : mode === 'puzzle'
                     ? 'Gợi ý lời giải'
-                    : 'Gợi ý AI'}
+                    : 'Gợi ý nước đi'}
               </span>
             </button>
           ) : (
@@ -1638,6 +1805,11 @@ export default function App() {
               <h2 className="font-display text-2xl font-bold text-[#ECFDF5]">
                 {outcomeDisplay.title}
               </h2>
+              {foulReason && (
+                <p className="text-xs text-[#FB7185] mt-1 font-medium">
+                  {foulReason}
+                </p>
+              )}
               <p className="text-xs text-[#94B8AE] mt-1">
                 Tổng cộng {history.length} nước đi ·{' '}
                 {activePuzzle

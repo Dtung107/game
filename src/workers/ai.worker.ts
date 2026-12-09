@@ -9,6 +9,7 @@ export interface AIWorkerRequest {
   level: AILevel;
   useBook?: boolean;
   recentKeys?: string[];
+  forbiddenMoves?: Array<{ from: number; to: number }>;
 }
 
 export interface AIWorkerResponse {
@@ -29,11 +30,19 @@ self.onmessage = (event: MessageEvent<AIWorkerRequest>) => {
     level,
     useBook = true,
     recentKeys = [],
+    forbiddenMoves = [],
   } = event.data;
   const { board } = parseFEN(fen);
 
   try {
-    const result = findBestMove(board, side, level, useBook, recentKeys);
+    const result = findBestMove(
+      board,
+      side,
+      level,
+      useBook,
+      recentKeys,
+      forbiddenMoves
+    );
     const response: AIWorkerResponse = {
       requestId,
       bestMove: result.bestMove,

@@ -46,6 +46,8 @@ export type GameMode = 'ai' | 'local' | 'p2p' | 'puzzle';
 
 export type AILevel = 1 | 2 | 3 | 4;
 
+export type PerpetualFoulType = 'CHECK' | 'THREAT' | 'CHASE';
+
 export type GameOutcome =
   | 'ONGOING'
   | 'RED_WIN_CHECKMATE'
@@ -56,8 +58,11 @@ export type GameOutcome =
   | 'BLACK_WIN_TIMEOUT'
   | 'RED_WIN_RESIGN'
   | 'BLACK_WIN_RESIGN'
+  | 'RED_WIN_PERPETUAL_FOUL'
+  | 'BLACK_WIN_PERPETUAL_FOUL'
   | 'DRAW_AGREED'
   | 'DRAW_INSUFFICIENT'
+  | 'DRAW_FIFTY_MOVE'
   | 'DRAW_REPETITION';
 
 export interface PuzzleSolutionStep {

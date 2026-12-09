@@ -4,7 +4,7 @@ android {
     namespace "com.kydao.cotuong"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.dt.cotuong.v2"
+        applicationId "com.dt.cotuong.v3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

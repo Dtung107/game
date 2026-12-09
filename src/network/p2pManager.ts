@@ -18,6 +18,7 @@ export type P2PMessage =
   | { type: 'ACCEPT_DRAW' }
   | { type: 'DECLINE_DRAW' }
   | { type: 'RESIGN' }
+  | { type: 'FOUL_LOSS'; reason: string }
   | { type: 'REMATCH_REQUEST' }
   | { type: 'REMATCH_ACCEPT'; hostSide: Side; timeLimitSec: number };
 

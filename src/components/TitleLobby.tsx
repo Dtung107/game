@@ -7,6 +7,7 @@ import {
   Puzzle,
   QrCode,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Swords,
   Users,
@@ -50,31 +51,41 @@ const AI_LEVEL_META: Array<{
   level: AILevel;
   name: string;
   shortLabel: string;
+  depthTag: string;
   summary: string;
+  capabilities: string;
 }> = [
   {
     level: 1,
     name: 'Cấp 1 · Nghiệp dư',
     shortLabel: 'Nghiệp dư',
-    summary: 'Độ sâu 2 nước, ưu tiên ăn quân cơ bản.',
+    depthTag: 'Độ sâu 3 nước',
+    summary: 'Độ sâu 3 nước, biết bảo vệ quân và kiểm soát trung lộ.',
+    capabilities: 'Giữ căn bảo vệ quân · Tránh mất quân không căn · Kiểm soát trục giữa',
   },
   {
     level: 2,
-    name: 'Cấp 2 · Kỳ thủ',
+    name: 'Cấp 2 · Kỳ thủ (Mặc định)',
     shortLabel: 'Kỳ thủ',
-    summary: 'Độ sâu 3 nước, biết bảo vệ quân và kiểm soát trung lộ.',
+    depthTag: 'Độ sâu 5 nước',
+    summary: 'Độ sâu 5 nước, Alpha-Beta kết hợp khai, trung, tàn cuộc.',
+    capabilities: 'Alpha-Beta + Bảng thế cờ · Khai cuộc chuẩn · Chuyển pha Trung–Tàn cuộc',
   },
   {
     level: 3,
     name: 'Cấp 3 · Cao thủ',
     shortLabel: 'Cao thủ',
-    summary: 'Tìm kiếm 6 nước, Alpha-Beta kết hợp khai cuộc.',
+    depthTag: 'Độ sâu 7+ nước',
+    summary: 'Độ sâu trên 6 nước, khai – trung – tàn cuộc chuyên sâu.',
+    capabilities: 'Khai–Trung–Tàn chuyên sâu · Đánh giá SEE · Phối hợp Xe Pháo Mã sát cục',
   },
   {
     level: 4,
     name: 'Cấp 4 · Kiện tướng',
     shortLabel: 'Kiện tướng',
-    summary: 'Khai–Trung–Tàn chuyên sâu, PVS, Quiescence & Opening Book.',
+    depthTag: 'Độ sâu 10 nước',
+    summary: 'Độ sâu trên 8 nước, PVS, Quiescence & Opening Book.',
+    capabilities: 'PVS + Aspiration + LMR · Quiescence sâu · Thư viện Khai Cuộc Kiện Tướng',
   },
 ];
 
@@ -115,8 +126,9 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
   onCancelP2P,
 }) => {
   const [tab, setTab] = useState<GameMode>(initialTab);
-  const [aiLevel, setAiLevel] = useState<AILevel>(4);
+  const [aiLevel, setAiLevel] = useState<AILevel>(2);
   const [aiMenuOpen, setAiMenuOpen] = useState<boolean>(false);
+  const [rulesOpen, setRulesOpen] = useState<boolean>(false);
   const [playerSide, setPlayerSide] = useState<Side>('r');
   const [timeLimitSec, setTimeLimitSec] = useState<number>(900);
   const [rotateBlack, setRotateBlack] = useState<boolean>(true);
@@ -151,7 +163,7 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
   }, [aiMenuOpen]);
 
   const currentAiMeta =
-    AI_LEVEL_META.find((a) => a.level === aiLevel) ?? AI_LEVEL_META[3];
+    AI_LEVEL_META.find((a) => a.level === aiLevel) ?? AI_LEVEL_META[1];
 
   const filteredPuzzles =
     puzzleFilter === 'all'
@@ -477,7 +489,7 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
           <div className="flex items-center justify-between text-xs text-[#94B8AE] border-t border-[#1A3B34] pt-4">
             <span>Luật Cờ Tướng Quốc Tế</span>
             <span aria-hidden="true">·</span>
-            <span>AI Kiện Tướng</span>
+            <span>Máy Kiện Tướng</span>
             <span aria-hidden="true">·</span>
             <span>WebRTC P2P</span>
           </div>
@@ -490,7 +502,7 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
             <button
               type="button"
               onClick={() => setTab('ai')}
-              className={`min-h-[46px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-2 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all whitespace-nowrap ${
+              className={`min-h-[46px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1.5 sm:px-2 py-1.5 rounded-xl text-[11px] sm:text-sm font-medium transition-all whitespace-nowrap ${
                 tab === 'ai' ? ACTIVE_TAB_CLS : INACTIVE_TAB_CLS
               }`}
             >
@@ -499,7 +511,7 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                   tab === 'ai' ? 'text-[#34D399]' : ''
                 }`}
               />
-              <span>Đấu AI</span>
+              <span>Đấu với máy</span>
             </button>
 
             <button
@@ -551,14 +563,14 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
           {/* Scrollable Body for Selected Mode */}
           <div className="flex-1 min-h-0 overflow-y-auto wood-scroll p-4 sm:p-6">
             {tab === 'ai' && (
-              <div className="space-y-5">
-                {/* Consolidated AI Level Dropdown Selector */}
+              <div className="space-y-4">
+                {/* Consolidated Machine Difficulty Dropdown Selector */}
                 <div ref={aiDropdownRef} className="relative">
                   <label
                     htmlFor="ai-mode-dropdown-btn"
                     className="block text-sm font-semibold text-[#ECFDF5] mb-2"
                   >
-                    Lựa chọn chế độ AI
+                    Lựa chọn chế độ máy
                   </label>
                   <button
                     id="ai-mode-dropdown-btn"
@@ -566,17 +578,22 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                     aria-haspopup="listbox"
                     aria-expanded={aiMenuOpen}
                     onClick={() => setAiMenuOpen((prev) => !prev)}
-                    className={`w-full min-h-[60px] px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-all ${
+                    className={`w-full min-h-[64px] px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-all ${
                       aiMenuOpen
                         ? 'bg-[#12332D] border-[#34D399] shadow-[0_0_0_1px_rgba(52,211,153,0.35)]'
                         : 'bg-[#091B18] border-[#1A3B34] hover:border-[#34D399]/70'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.75)] shrink-0" />
-                        <span className="text-sm sm:text-base font-semibold text-[#ECFDF5] truncate">
-                          {currentAiMeta.name}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.75)] shrink-0" />
+                          <span className="text-sm sm:text-base font-semibold text-[#ECFDF5] truncate">
+                            {currentAiMeta.name}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono-tabular text-[#FDE68A] shrink-0">
+                          {currentAiMeta.depthTag}
                         </span>
                       </div>
                       <p className="text-xs text-[#94B8AE] mt-1 pl-4.5 truncate">
@@ -593,7 +610,7 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                   {aiMenuOpen && (
                     <div
                       role="listbox"
-                      aria-label="Lựa chọn chế độ AI"
+                      aria-label="Lựa chọn chế độ máy"
                       className="mt-2 rounded-xl bg-[#091B18] border border-[#34D399]/60 shadow-[0_14px_34px_rgba(0,0,0,0.65)] overflow-hidden divide-y divide-[#1A3B34]"
                     >
                       {AI_LEVEL_META.map((item) => {
@@ -608,15 +625,20 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                               setAiLevel(item.level);
                               setAiMenuOpen(false);
                             }}
-                            className={`w-full min-h-[54px] px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
+                            className={`w-full min-h-[56px] px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
                               active
                                 ? 'bg-[#12332D] text-[#ECFDF5]'
                                 : 'text-[#94B8AE] hover:bg-[#0D2420] hover:text-[#ECFDF5]'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold text-[#ECFDF5]">
-                                {item.name}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-semibold text-[#ECFDF5]">
+                                  {item.name}
+                                </span>
+                                <span className="text-[11px] font-mono-tabular text-[#34D399] shrink-0">
+                                  {item.depthTag}
+                                </span>
                               </div>
                               <div className="text-xs text-[#94B8AE] mt-0.5 leading-snug">
                                 {item.summary}
@@ -630,9 +652,13 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                       })}
                     </div>
                   )}
+
+                  <div className="mt-2 px-3 py-2 rounded-lg bg-[#091B18]/75 border border-[#1A3B34] text-[11px] text-[#34D399]">
+                    {currentAiMeta.capabilities}
+                  </div>
                 </div>
 
-                {/* Side Selection */}
+                {/* Side Selection & Time Control */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <h3 className="text-sm font-semibold text-[#ECFDF5] mb-2">
@@ -670,7 +696,6 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                     </div>
                   </div>
 
-                  {/* Time Control */}
                   <div>
                     <h3 className="text-sm font-semibold text-[#ECFDF5] mb-2">
                       Thời gian ván đấu
@@ -692,6 +717,42 @@ export const TitleLobby: React.FC<TitleLobbyProps> = ({
                       ))}
                     </div>
                   </div>
+                </div>
+
+                {/* Collapsible Standard Xiangqi Rules Card */}
+                <div className="rounded-xl bg-[#091B18] border border-[#1A3B34] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setRulesOpen((v) => !v)}
+                    aria-expanded={rulesOpen}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#12332D]/50 transition-colors"
+                  >
+                    <span className="flex items-center gap-2 text-xs font-semibold text-[#ECFDF5]">
+                      <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0" />
+                      <span>Bộ Quy Tắc Thi Đấu Cờ Tướng Chuẩn Đã Kích Hoạt</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-[#94B8AE] shrink-0 transition-transform ${
+                        rulesOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {rulesOpen && (
+                    <div className="px-3.5 pb-3 pt-1 border-t border-[#1A3B34] space-y-1.5 text-xs text-[#94B8AE] leading-relaxed">
+                      <p>
+                        <strong className="text-[#ECFDF5]">1. Bí quân (Hết nước đi):</strong>{' '}
+                        Bên không còn nước hợp lệ (dù không bị chiếu) bị xử THUA ngay, không hòa.
+                      </p>
+                      <p>
+                        <strong className="text-[#ECFDF5]">2. Hòa hợp lệ:</strong>{' '}
+                        Không đủ quân chiếu bí, đủ 50 nước (100 lượt) không ăn quân, hoặc lặp 3 lần nước chờ / lỗi tương đương.
+                      </p>
+                      <p>
+                        <strong className="text-[#FB7185]">3. Cấm lặp lại lần 3:</strong>{' '}
+                        Nghiêm cấm chiếu mãi, dọa hết mãi hoặc đuổi bắt mãi quân không có căn. Cảnh báo cấm đi; cố tình vi phạm xử THUA.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
