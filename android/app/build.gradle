@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.cotuong"
+    namespace "com.dt.cotuong.v2"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.cotuong"
+        applicationId "com.dt.cotuong.v2"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
